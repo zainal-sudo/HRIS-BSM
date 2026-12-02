@@ -43,12 +43,9 @@ interface Ringkasan {
 }
 
 const JENIS_OPTIONS = [
-  { value: "SIMPANAN_POKOK", label: "Simpanan Pokok" },
-  { value: "SIMPANAN_WAJIB", label: "Simpanan Wajib" },
-  { value: "SIMPANAN_SUKARELA", label: "Simpanan Sukarela" },
-  { value: "PENARIKAN_SIMPANAN", label: "Penarikan Simpanan" },
   { value: "PINJAMAN", label: "Pinjaman" },
   { value: "ANGSURAN", label: "Angsuran" },
+  { value: "SIMPANAN_POKOK", label: "Simpanan Pokok" },
 ];
 
 const SUMBER_OPTIONS = [
@@ -137,21 +134,28 @@ function pindahHalaman(p: number) {
 const addOpen = ref(false);
 const saving = ref(false);
 const form = reactive({
-  nik: "",
+  nik: null as string | null,
   tanggal: todaySql(),
-  jenis: "ANGSURAN",
+  jenis: "PINJAMAN",
   jumlah: 0,
   keterangan: "",
 });
+
+const anggotaOptions = computed(() =>
+  anggotaList.value.map((a) => ({
+    ...a,
+    label: `${a.nik} - ${a.nama}`,
+  }))
+);
 
 const anggotaTerpilih = computed(() =>
   anggotaList.value.find((a) => a.nik === form.nik) || null
 );
 
 function bukaTambah() {
-  form.nik = "";
+  form.nik = null;
   form.tanggal = todaySql();
-  form.jenis = "ANGSURAN";
+  form.jenis = "PINJAMAN";
   form.jumlah = 0;
   form.keterangan = "";
   addOpen.value = true;
@@ -337,12 +341,19 @@ onMounted(() => {
         <v-card-title class="text-body-1 font-weight-bold">Tambah Transaksi Koperasi</v-card-title>
         <v-card-text>
           <label class="lbl">Anggota</label>
-          <select v-model="form.nik" class="dialog-select mb-2">
-            <option value="">-- Pilih Anggota --</option>
-            <option v-for="a in anggotaList" :key="a.nik" :value="a.nik">
-              {{ a.nik }} - {{ a.nama }}
-            </option>
-          </select>
+          <v-autocomplete
+            v-model="form.nik"
+            :items="anggotaOptions"
+            item-title="label"
+            item-value="nik"
+            placeholder="Ketik NIK atau nama anggota..."
+            no-data-text="Anggota tidak ditemukan"
+            clearable
+            density="compact"
+            variant="outlined"
+            hide-details
+            class="mb-2"
+          />
           <div v-if="anggotaTerpilih" class="anggota-info">
             Sisa hutang: <b>{{ fmt(anggotaTerpilih.hutang) }}</b> ·
             Cicilan/bulan: <b>{{ fmt(anggotaTerpilih.cicilan) }}</b>
