@@ -324,7 +324,7 @@ function barisDariMaster(d: any): RowGajiBsm {
     tidakmasuk: 0,
     terlambat: 0,
     potonghari: 0,
-    angsuran: 0,
+    angsuran: num(d.angsuran),
     pph21: num(d.pph21),
     koreksi: num(d.koreksi),
     potTerlambat: 0,
@@ -1125,7 +1125,8 @@ onMounted(() => {
         Kompetensi + Tunjangan Absensi - seluruh potongan + <b>Koreksi Bln Lalu</b>
         (boleh diisi minus). Tombol <b>Tarik Absensi</b> mengisi kolom
         <b>Tidak Masuk</b> (cuti tahunan + sakit + cuti khusus), <b>Terlambat</b> dan
-        <b>Pot. Hari</b> dari Laporan Rekap Absensi; <b>Angsuran</b> masih diisi manual.
+        <b>Pot. Hari</b> dari Laporan Rekap Absensi; <b>Angsuran</b> diambil otomatis dari
+        data Koperasi (dapat diedit manual).
         Cutoff absensi mengikuti periode gaji: <b>21 bulan sebelumnya s/d 20 bulan terpilih</b>
         (mis. gaji September 2026 memakai absensi 21/08/2026 - 20/09/2026) — tombol
         <b>Cutoff 21-20</b> mengembalikan rentang ke aturan itu. Proses ini untuk unit

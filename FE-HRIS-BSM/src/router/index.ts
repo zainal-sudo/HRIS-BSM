@@ -37,6 +37,11 @@ const routes = [
     component: () => import("@/views/master/SettingGajiPkrtView.vue"),
     meta: { requiresAuth: true, title: "Setting Gaji PKRT" },
   },
+  {
+    path: "/master/koperasi-anggota",
+    component: () => import("@/views/koperasi/KoperasiAnggotaView.vue"),
+    meta: { requiresAuth: true, title: "Koperasi - Anggota" },
+  },
   // ── TRANSAKSI ──
   { path: "/transaksi/izin", component: () => import("@/views/transaksi/IzinView.vue"), meta: { requiresAuth: true } },
   { path: "/transaksi/izin/form", component: () => import("@/views/transaksi/IzinForm.vue"), meta: { requiresAuth: true } },
@@ -65,6 +70,11 @@ const routes = [
     path: "/transaksi/proses-gaji-pkrt",
     component: () => import("@/views/transaksi/GajiPkrtView.vue"),
     meta: { requiresAuth: true, title: "Proses Gaji PKRT" },
+  },
+  {
+    path: "/transaksi/koperasi",
+    component: () => import("@/views/koperasi/KoperasiTransaksiView.vue"),
+    meta: { requiresAuth: true, title: "Koperasi - Transaksi" },
   },
   { path: "/master/setting-gaji-n3", component: () => import("@/views/master/SettingGajiN3View.vue"), meta: { requiresAuth: true, title: "Setting Gaji N3" } },
   {

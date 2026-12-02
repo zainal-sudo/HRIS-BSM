@@ -2,6 +2,7 @@ import poolBsm from '../config/databaseBsm.js'
 import poolUtama from '../config/database.js'
 import { success, error } from '../helpers/response.js'
 import { kirimSlipPdf, smtpTransporter } from '../helpers/smtp.js'
+import { getKoperasiByNik, normalizeNik, syncPotonganGaji } from '../helpers/koperasi.js'
 
 /** Unit payroll BSM: PT Bumi Sarana Maju + BSM Olshop (buang Rotiq, Entri, dll) */
 const FILTER_UNIT_BSM = "(p.pab_nama LIKE 'PT Bumi Sarana Maju%' OR p.pab_nama = 'BSM Olshop')"
@@ -120,7 +121,21 @@ export const getKaryawanBsm = async (req, res, next) => {
             params
         )
 
-        success(res, rows, `${rows.length} karyawan aktif unit PT Bumi Sarana Maju + BSM Olshop dimuat`)
+        // Link koperasi: angsuran diambil dari cicilan bulanan bila sisa
+        // hutang anggota masih ada (cicilan dibatasi sisa hutang).
+        const koperasiMap = await getKoperasiByNik(poolUtama, rows.map((r) => r.nik))
+        const data = rows.map((r) => {
+            const kop = koperasiMap.get(normalizeNik(r.nik))
+            return {
+                ...r,
+                cicilan: kop?.cicilan ?? 0,
+                simpananpokok: kop?.simpanan ?? 0,
+                sisaangsuran: kop?.hutang ?? 0,
+                angsuran: kop?.potongan ?? 0,
+            }
+        })
+
+        success(res, data, `${data.length} karyawan aktif unit PT Bumi Sarana Maju + BSM Olshop dimuat`)
 
     } catch (err) {
         next(err)
@@ -460,8 +475,33 @@ export const simpanGajiBsm = async (req, res, next) => {
 
         await conn.commit()
 
-        success(res, { periode, tahun, jumlah: isi.length },
-            `Gaji BSM periode ${periode}/${tahun} berhasil disimpan (${isi.length} karyawan)`)
+        // Link koperasi (database utama): catat potongan angsuran periode ini
+        // & kurangi sisa hutang anggota. Idempoten bila gaji disimpan ulang.
+        let koperasi = null
+        let connKop = null
+        try {
+            connKop = await poolUtama.getConnection()
+            await connKop.beginTransaction()
+            koperasi = await syncPotonganGaji(connKop, {
+                periode,
+                tahun,
+                rows: isi,
+                ref: 'BSM',
+            })
+            await connKop.commit()
+        } catch (kopErr) {
+            if (connKop) {
+                try { await connKop.rollback() } catch { /* abaikan */ }
+            }
+            console.error('❌ Sinkron koperasi gaji BSM gagal:', kopErr.message)
+            koperasi = { error: kopErr.message }
+        } finally {
+            if (connKop) connKop.release()
+        }
+
+        success(res, { periode, tahun, jumlah: isi.length, koperasi },
+            `Gaji BSM periode ${periode}/${tahun} berhasil disimpan (${isi.length} karyawan)`
+            + (koperasi?.error ? ' — sinkron koperasi gagal, cek log server' : ''))
 
     } catch (err) {
         await conn.rollback()

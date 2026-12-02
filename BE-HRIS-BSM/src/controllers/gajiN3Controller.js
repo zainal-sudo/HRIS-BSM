@@ -2,6 +2,7 @@ import poolEntri from '../config/databaseEntri.js'
 import poolUtama from '../config/database.js'
 import { success, error } from '../helpers/response.js'
 import { kirimSlipPdf, smtpTransporter } from '../helpers/smtp.js'
+import { getKoperasiByNik, normalizeNik, syncPotonganGaji } from '../helpers/koperasi.js'
 
 /**
  * PROSES GAJI N3 (PT Entri Jaya Makmur, unit 6)
@@ -119,7 +120,21 @@ export const getKaryawanN3 = async (req, res, next) => {
             params
         )
 
-        success(res, rows, `${rows.length} karyawan aktif PT Entri Jaya Makmur dimuat`)
+        // Link koperasi: angsuran diambil dari cicilan bulanan bila sisa
+        // hutang anggota masih ada (cicilan dibatasi sisa hutang).
+        const koperasiMap = await getKoperasiByNik(poolUtama, rows.map((r) => r.nik))
+        const data = rows.map((r) => {
+            const kop = koperasiMap.get(normalizeNik(r.nik))
+            return {
+                ...r,
+                cicilan: kop?.cicilan ?? 0,
+                simpananpokok: kop?.simpanan ?? 0,
+                sisaangsuran: kop?.hutang ?? 0,
+                angsuran: kop?.potongan ?? 0,
+            }
+        })
+
+        success(res, data, `${data.length} karyawan aktif PT Entri Jaya Makmur dimuat`)
 
     } catch (err) {
         next(err)
@@ -347,8 +362,33 @@ export const simpanGajiN3 = async (req, res, next) => {
 
         await conn.commit()
 
-        success(res, { periode, tahun, jumlah: isi.length },
-            `Gaji N3 periode ${periode}/${tahun} berhasil disimpan (${isi.length} karyawan)`)
+        // Link koperasi (database utama): catat potongan angsuran periode ini
+        // & kurangi sisa hutang anggota. Idempoten bila gaji disimpan ulang.
+        let koperasi = null
+        let connKop = null
+        try {
+            connKop = await poolUtama.getConnection()
+            await connKop.beginTransaction()
+            koperasi = await syncPotonganGaji(connKop, {
+                periode,
+                tahun,
+                rows: isi,
+                ref: 'N3',
+            })
+            await connKop.commit()
+        } catch (kopErr) {
+            if (connKop) {
+                try { await connKop.rollback() } catch { /* abaikan */ }
+            }
+            console.error('❌ Sinkron koperasi gaji N3 gagal:', kopErr.message)
+            koperasi = { error: kopErr.message }
+        } finally {
+            if (connKop) connKop.release()
+        }
+
+        success(res, { periode, tahun, jumlah: isi.length, koperasi },
+            `Gaji N3 periode ${periode}/${tahun} berhasil disimpan (${isi.length} karyawan)`
+            + (koperasi?.error ? ' — sinkron koperasi gagal, cek log server' : ''))
 
     } catch (err) {
         try { await conn.rollback() } catch { /* abaikan */ }

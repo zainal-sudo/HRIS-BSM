@@ -17,9 +17,9 @@
  *
  * Kolom M..Q (PPh21, BPJS Kesehatan, BPJS Ketenagakerjaan, Simpanan Kop,
  * Cicilan) TIDAK dihitung di sini: nilainya per karyawan dan disimpan di
- * tkaryawan lewat menu Master > Setting Gaji PKRT. Angsuran diikutkan ke
- * Total Potongan, sedangkan Simpanan Pokok hanya informasi koperasi
- * (tampil di slip) dan tidak mengurangi gaji — sama seperti modul N3.
+ * tkaryawan lewat menu Master > Setting Gaji PKRT. Angsuran dan Simpanan
+ * Pokok diikutkan ke Total Potongan; saat gaji disimpan keduanya dicatat ke
+ * buku besar koperasi (angsuran mengurangi hutang, simpanan menambah saldo).
  */
 
 /** Filter unit payroll PKRT (dipakai di SETELUH query modul ini). */

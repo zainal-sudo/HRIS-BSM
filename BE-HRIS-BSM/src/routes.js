@@ -128,6 +128,20 @@ import {
     tesSmtpPkrt
 } from './controllers/gajiPkrtController.js'
 import {
+    getSummary as getKoperasiSummary,
+    getAnggota as getKoperasiAnggota,
+    getLookupAnggota as getKoperasiLookup,
+    getAnggotaByNik as getKoperasiAnggotaByNik,
+    createAnggota as createKoperasiAnggota,
+    updateAnggota as updateKoperasiAnggota,
+    deleteAnggota as deleteKoperasiAnggota,
+    getTransaksi as getKoperasiTransaksi,
+    createTransaksi as createKoperasiTransaksi,
+    deleteTransaksi as deleteKoperasiTransaksi,
+    getPotongan as getKoperasiPotongan,
+    importExcel as importKoperasiExcel
+} from './controllers/koperasiController.js'
+import {
     getBrowse as getBrowseUser,
     getUnitList as getUnitListUser,
     getAllMenus as getAllMenusUser,
@@ -355,5 +369,19 @@ router.get('/gaji-pkrt', getGajiPkrt)
 router.post('/gaji-pkrt/simpan', simpanGajiPkrt)
 router.post('/gaji-pkrt/kirim-slip', express.json({ limit: '8mb' }), kirimSlipGajiPkrt)
 router.get('/gaji-pkrt/smtp-test', tesSmtpPkrt)
+
+// 🔥 Koperasi Karyawan (saldo simpanan, hutang, cicilan & buku besar)
+router.get('/koperasi/summary', getKoperasiSummary)
+router.get('/koperasi/anggota/lookup', getKoperasiLookup)
+router.get('/koperasi/anggota', getKoperasiAnggota)
+router.get('/koperasi/anggota/:nik', getKoperasiAnggotaByNik)
+router.post('/koperasi/anggota', createKoperasiAnggota)
+router.put('/koperasi/anggota/:nik', updateKoperasiAnggota)
+router.delete('/koperasi/anggota/:nik', deleteKoperasiAnggota)
+router.get('/koperasi/transaksi', getKoperasiTransaksi)
+router.post('/koperasi/transaksi', createKoperasiTransaksi)
+router.delete('/koperasi/transaksi/:id', deleteKoperasiTransaksi)
+router.get('/koperasi/potongan', getKoperasiPotongan)
+router.post('/koperasi/import', upload.single('file'), importKoperasiExcel)
 
 export default router

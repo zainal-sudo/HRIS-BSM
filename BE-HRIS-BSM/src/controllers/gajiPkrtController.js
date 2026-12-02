@@ -7,6 +7,7 @@ import {
     hitungGajiPkrt,
     num,
 } from '../helpers/pkrt.js'
+import { syncPotonganGaji } from '../helpers/koperasi.js'
 
 /**
  * PROSES GAJI PKRT
@@ -44,7 +45,10 @@ const SELECT_KARYAWAN = `
         COALESCE(k.kar_bpjs_kesehatan, 0) AS bpjskesehatan,
         COALESCE(k.kar_bpjs_ketenagakerjaan, 0) AS bpjstk,
         COALESCE(k.kar_simpanan_koperasi, 0) AS simpankoperasi,
-        COALESCE(k.kar_cicilan, 0) AS cicilan`
+        COALESCE(kp.kop_cicilan_bulanan, k.kar_cicilan, 0) AS cicilan,
+        COALESCE(kp.kop_saldo_simpanan, 0) AS simpananpokok,
+        COALESCE(kp.kop_saldo_hutang, 0) AS sisaangsuran,
+        LEAST(COALESCE(kp.kop_cicilan_bulanan, 0), COALESCE(kp.kop_saldo_hutang, 0)) AS angsuran`
 
 /** Kolom yang disimpan ke tgajibulananpkrt (nama fisik di DB) */
 const KOLOM_SIMPAN = [
@@ -117,6 +121,7 @@ export const getKaryawanPkrt = async (req, res, next) => {
        FROM tkaryawan k
        LEFT JOIN tjabatan j ON j.kd_jabat = k.kar_kd_jabat
        LEFT JOIN tunit u ON u.kd_unit = k.kar_kd_unit
+       LEFT JOIN tkoperasi_anggota kp ON kp.kop_nik = k.kar_nik AND kp.kop_status = 1
       WHERE k.kar_status_aktif = 1
         AND ${FILTER_UNIT_PKRT}
         AND ${FILTER_JABATAN_GAJI_PKRT}
@@ -337,9 +342,18 @@ export const simpanGajiPkrt = async (req, res, next) => {
             )
         }
 
+        // 🔥 Link koperasi: catat potongan angsuran periode ini & kurangi
+        // saldo hutang anggota (idempoten, simpan ulang tidak menggandakan).
+        const koperasi = await syncPotonganGaji(conn, {
+            periode,
+            tahun,
+            rows: isi,
+            ref: 'PKRT',
+        })
+
         await conn.commit()
 
-        success(res, { periode, tahun, jumlah: isi.length },
+        success(res, { periode, tahun, jumlah: isi.length, koperasi },
             `Gaji PKRT periode ${periode}/${tahun} berhasil disimpan (${isi.length} karyawan)`)
 
     } catch (err) {
