@@ -3,8 +3,11 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue"
 import { useToast } from "vue-toastification";
 import MsIcon from "@/components/MsIcon.vue";
 import CurrencyInput from "@/components/CurrencyInput.vue";
+import ColumnFilterPopup from "@/components/ColumnFilterPopup.vue";
+import KaryawanLookup from "@/components/KaryawanLookup.vue";
 import { api, getErrorMessage } from "@/api/axios";
 import { formatNumber } from "@/utils/format";
+import { nextSort, sortIconName, type SortDir } from "@/utils/table";
 
 /**
  * Koperasi - Anggota
@@ -65,6 +68,78 @@ const total = ref(0);
 const totalPages = ref(1);
 const totals = ref({ simpanan: 0, hutang: 0, cicilan: 0 });
 
+const columns = [
+  { key: "nik", label: "NIK", width: "115px", align: "" },
+  { key: "nama", label: "Nama", width: "180px", align: "" },
+  { key: "unit", label: "Unit", width: "200px", align: "" },
+  { key: "jabatan", label: "Jabatan", width: "140px", align: "" },
+  { key: "simpanan", label: "Simpanan Pokok", width: "120px", align: "r" },
+  { key: "hutang", label: "Sisa Hutang", width: "120px", align: "r" },
+  { key: "cicilan", label: "Cicilan / Bln", width: "110px", align: "r" },
+  { key: "status", label: "Status", width: "82px", align: "c" },
+] as const;
+
+const sortBy = ref<string | null>(null);
+const sortDir = ref<SortDir | null>(null);
+const filterSets = reactive<Record<string, string[]>>({});
+const openFilterKey = ref<string | null>(null);
+
+const hasColFilters = computed(() =>
+  Object.values(filterSets).some((arr) => Array.isArray(arr) && arr.length > 0)
+);
+
+function isFilterActive(key: string): boolean {
+  return !!filterSets[key] && filterSets[key].length > 0;
+}
+
+function toggleFilterPopup(key: string) {
+  openFilterKey.value = openFilterKey.value === key ? null : key;
+}
+
+function toggleSort(key: string) {
+  const s = nextSort(sortBy.value, sortDir.value, key);
+  sortBy.value = s.key;
+  sortDir.value = s.dir;
+  page.value = 1;
+  void muatData();
+}
+
+function sortIcon(key: string): string {
+  return sortIconName(key, sortBy.value, sortDir.value);
+}
+
+async function fetchDistinct(key: string): Promise<(string | number)[]> {
+  const params: Record<string, any> = {
+    distinct: key,
+    q: kataKunci.value.trim(),
+    status: statusFilter.value,
+  };
+  for (const [k, arr] of Object.entries(filterSets)) {
+    if (k !== key && Array.isArray(arr) && arr.length > 0) {
+      params[`filterSet_${k}`] = arr;
+    }
+  }
+  const { data } = await api.get("/koperasi/anggota", { params });
+  return (data.data || []) as (string | number)[];
+}
+
+function applyFilterSet(key: string, values: string[]) {
+  if (values.length === 0) {
+    delete filterSets[key];
+  } else {
+    filterSets[key] = values;
+  }
+  openFilterKey.value = null;
+  page.value = 1;
+  void muatData();
+}
+
+function clearColFilters() {
+  for (const k of Object.keys(filterSets)) delete filterSets[k];
+  page.value = 1;
+  void muatData();
+}
+
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const num = (v: unknown): number => {
@@ -80,7 +155,9 @@ function fmtTanggal(v?: string) {
   return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-const adaFilter = computed(() => kataKunci.value.trim() !== "" || statusFilter.value !== "");
+const adaFilter = computed(
+  () => kataKunci.value.trim() !== "" || statusFilter.value !== "" || hasColFilters.value
+);
 
 async function muatRingkasan() {
   try {
@@ -94,14 +171,20 @@ async function muatRingkasan() {
 async function muatData() {
   loading.value = true;
   try {
-    const { data } = await api.get("/koperasi/anggota", {
-      params: {
-        q: kataKunci.value.trim(),
-        status: statusFilter.value,
-        page: page.value,
-        limit,
-      },
-    });
+    const params: Record<string, any> = {
+      q: kataKunci.value.trim(),
+      status: statusFilter.value,
+      page: page.value,
+      limit,
+    };
+    if (sortBy.value && sortDir.value) {
+      params.sort_by = sortBy.value;
+      params.sort_dir = sortDir.value;
+    }
+    for (const [k, arr] of Object.entries(filterSets)) {
+      if (Array.isArray(arr) && arr.length > 0) params[`filterSet_${k}`] = arr;
+    }
+    const { data } = await api.get("/koperasi/anggota", { params });
     const d = data.data || {};
     rows.value = d.rows || [];
     total.value = num(d.total);
@@ -166,6 +249,16 @@ function resetForm() {
   form.cicilan = 0;
   form.status = 1;
   form.keterangan = "";
+}
+
+function pilihKaryawan(row: { NIK: string; Nama: string }) {
+  form.nik = row.NIK;
+  form.nama = row.Nama;
+}
+
+function onUpdateNik(nik: string) {
+  form.nik = nik;
+  if (!nik) form.nama = "";
 }
 
 function bukaTambah() {
@@ -350,6 +443,9 @@ onMounted(() => {
         <button class="btn" :disabled="loading" @click="muatData">
           <MsIcon name="refresh" :size="15" /> {{ loading ? "Memuat..." : "Refresh" }}
         </button>
+        <button v-if="hasColFilters" class="btn" title="Hapus semua filter kolom" @click="clearColFilters">
+          <MsIcon name="filter_alt_off" :size="14" /> Reset Filter
+        </button>
       </div>
       <div class="toolbar-right">
         <button class="btn" @click="bukaImport">
@@ -367,14 +463,36 @@ onMounted(() => {
           <thead>
             <tr>
               <th class="c" style="width: 42px">No</th>
-              <th style="width: 115px">NIK</th>
-              <th style="width: 180px">Nama</th>
-              <th style="width: 200px">Unit</th>
-              <th style="width: 140px">Jabatan</th>
-              <th class="r" style="width: 120px">Simpanan Pokok</th>
-              <th class="r" style="width: 120px">Sisa Hutang</th>
-              <th class="r" style="width: 110px">Cicilan / Bln</th>
-              <th class="c" style="width: 82px">Status</th>
+              <th
+                v-for="(c, idx) in columns"
+                :key="c.key"
+                class="sortable"
+                :class="[c.align, { sorted: sortBy === c.key, 'filter-open': openFilterKey === c.key }]"
+                :style="{ width: c.width }"
+                title="Klik untuk mengurutkan"
+                @click="toggleSort(c.key)"
+              >
+                {{ c.label }}<MsIcon :name="sortIcon(c.key)" :size="12" className="th-sort" />
+                <button
+                  class="th-filter"
+                  :class="{ active: isFilterActive(c.key) || openFilterKey === c.key }"
+                  title="Filter kolom ini"
+                  @click.stop="toggleFilterPopup(c.key)"
+                >
+                  <MsIcon :name="isFilterActive(c.key) ? 'filter_alt' : 'filter_list'" :size="12" />
+                  <span v-if="isFilterActive(c.key)" class="filter-dot"></span>
+                </button>
+                <ColumnFilterPopup
+                  v-if="openFilterKey === c.key"
+                  :class="{ 'align-right': idx > columns.length / 2 }"
+                  :col-label="c.label"
+                  :selected="filterSets[c.key] || []"
+                  :fetch-values="() => fetchDistinct(c.key)"
+                  @apply="(vals) => applyFilterSet(c.key, vals)"
+                  @close="openFilterKey = null"
+                  @click.stop
+                />
+              </th>
               <th class="c" style="width: 130px">Aksi</th>
             </tr>
           </thead>
@@ -490,12 +608,26 @@ onMounted(() => {
           {{ editMode === "create" ? "Tambah Anggota Koperasi" : "Edit Anggota Koperasi" }}
         </v-card-title>
         <v-card-text>
+          <div v-if="editMode === 'create'" class="mb-2">
+            <label class="lbl">NIK (dari Master Karyawan) <span class="txt-danger">*</span></label>
+            <KaryawanLookup
+              :model-value="form.nik"
+              :display-name="form.nik ? `${form.nik}${form.nama ? ' - ' + form.nama : ''}` : ''"
+              label="Anggota Koperasi"
+              placeholder="Klik untuk cari & pilih karyawan..."
+              endpoint="/koperasi/karyawan/lookup"
+              reload-on-open
+              @select="pilihKaryawan"
+              @update:model-value="onUpdateNik"
+            />
+          </div>
           <v-text-field
+            v-else
             v-model="form.nik"
             label="NIK"
             density="compact"
             variant="outlined"
-            :readonly="editMode === 'edit'"
+            readonly
             class="mb-1"
           />
           <v-text-field v-model="form.nama" label="Nama" density="compact" variant="outlined" class="mb-1" />
@@ -679,7 +811,7 @@ onMounted(() => {
 .sum-icon.potong { background: #d63031; }
 .sum-icon.lembur { background: #e8871e; }
 .table-card { border: 1px solid var(--ds-border, #b0b8c4); background: #fff; }
-.table-scroll { overflow: auto; max-height: 62vh; }
+.table-scroll { overflow: auto; min-height: 280px; max-height: 62vh; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .data-table th {
   position: sticky;
@@ -692,6 +824,40 @@ onMounted(() => {
   font-weight: 700;
   white-space: nowrap;
   z-index: 2;
+}
+.data-table th.r { text-align: right; }
+.data-table th.c { text-align: center; }
+.data-table th.sortable { cursor: pointer; user-select: none; }
+.data-table th.sortable:hover { background: #2e4468; }
+.data-table th.sorted { background: #31496f; }
+.data-table th.filter-open { z-index: 20; }
+.th-sort { vertical-align: middle; margin-left: 4px; opacity: 0.55; }
+th.sorted .th-sort { opacity: 1; }
+.th-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  vertical-align: middle;
+  position: relative;
+  border-radius: 3px;
+}
+.th-filter:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.th-filter.active { color: #ffd28a; }
+.th-filter .filter-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e8871e;
 }
 .data-table td {
   padding: 4px 6px;

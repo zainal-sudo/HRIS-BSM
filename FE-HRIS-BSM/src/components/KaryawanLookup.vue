@@ -10,14 +10,22 @@ const props = withDefaults(
     displayName?: string;
     label?: string;
     placeholder?: string;
+    endpoint?: string;
+    reloadOnOpen?: boolean;
   }>(),
-  { displayName: "", label: "NIK", placeholder: "Cari & pilih karyawan..." }
+  {
+    displayName: "",
+    label: "NIK",
+    placeholder: "Cari & pilih karyawan...",
+    endpoint: "/lookup/karyawan-aktif",
+    reloadOnOpen: false,
+  }
 );
 
 const emit = defineEmits<{
   (e: "update:modelValue", v: string): void;
   (e: "update:displayName", v: string): void;
-  (e: "select", row: { NIK: string; NIK_KTP?: string; Nama: string }): void;
+  (e: "select", row: { NIK: string; NIK_KTP?: string; Nama: string; Unit?: string }): void;
 }>();
 
 const toast = useToast();
@@ -25,23 +33,27 @@ const toast = useToast();
 const dialog = ref(false);
 const loading = ref(false);
 const search = ref("");
-const rows = ref<{ NIK: string; NIK_KTP?: string; Nama: string }[]>([]);
+const rows = ref<{ NIK: string; NIK_KTP?: string; Nama: string; Unit?: string }[]>([]);
 
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
   if (!q) return rows.value;
   return rows.value.filter(
-    (r) => r.NIK.toLowerCase().includes(q) || (r.NIK_KTP && r.NIK_KTP.toLowerCase().includes(q)) || r.Nama.toLowerCase().includes(q)
+    (r) =>
+      r.NIK.toLowerCase().includes(q) ||
+      (r.NIK_KTP && r.NIK_KTP.toLowerCase().includes(q)) ||
+      r.Nama.toLowerCase().includes(q) ||
+      (r.Unit && r.Unit.toLowerCase().includes(q))
   );
 });
 
 async function open() {
   dialog.value = true;
   search.value = "";
-  if (rows.value.length === 0) {
+  if (props.reloadOnOpen || rows.value.length === 0) {
     loading.value = true;
     try {
-      const { data } = await api.get("/lookup/karyawan-aktif");
+      const { data } = await api.get(props.endpoint);
       rows.value = data.data || [];
     } catch (e) {
       toast.error(getErrorMessage(e));
@@ -51,7 +63,7 @@ async function open() {
   }
 }
 
-function pick(row: { NIK: string; NIK_KTP?: string; Nama: string }) {
+function pick(row: { NIK: string; NIK_KTP?: string; Nama: string; Unit?: string }) {
   emit("update:modelValue", row.NIK);
   emit("update:displayName", row.Nama);
   emit("select", row);
@@ -90,7 +102,7 @@ function clear() {
           <input
             v-model="search"
             type="text"
-            placeholder="Cari berdasarkan NIK, NIK KTP, atau Nama..."
+            placeholder="Cari berdasarkan NIK, NIK KTP, Nama, atau Unit..."
             autofocus
           />
         </div>
@@ -108,6 +120,7 @@ function clear() {
               <span class="lk-nik">{{ r.NIK }}</span>
               <span v-if="r.NIK_KTP" class="lk-nik-ktp">{{ r.NIK_KTP }}</span>
               <span class="lk-nama">{{ r.Nama }}</span>
+              <span v-if="r.Unit" class="lk-unit">{{ r.Unit }}</span>
             </button>
           </div>
         </v-card-text>
@@ -228,7 +241,15 @@ function clear() {
   padding: 2px 8px;
 }
 .lk-nama {
+  flex: 1;
   font-size: 12px;
   color: var(--ds-on-surface, #1b2d4a);
+}
+.lk-unit {
+  font-size: 10.5px;
+  color: #55637a;
+  background: #f1f5f9;
+  padding: 2px 6px;
+  white-space: nowrap;
 }
 </style>

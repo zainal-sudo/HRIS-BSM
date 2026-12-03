@@ -131,6 +131,7 @@ import {
     getSummary as getKoperasiSummary,
     getAnggota as getKoperasiAnggota,
     getLookupAnggota as getKoperasiLookup,
+    getLookupKaryawan as getKoperasiKaryawanLookup,
     getAnggotaByNik as getKoperasiAnggotaByNik,
     createAnggota as createKoperasiAnggota,
     updateAnggota as updateKoperasiAnggota,
@@ -372,6 +373,7 @@ router.get('/gaji-pkrt/smtp-test', tesSmtpPkrt)
 
 // 🔥 Koperasi Karyawan (saldo simpanan, hutang, cicilan & buku besar)
 router.get('/koperasi/summary', getKoperasiSummary)
+router.get('/koperasi/karyawan/lookup', getKoperasiKaryawanLookup)
 router.get('/koperasi/anggota/lookup', getKoperasiLookup)
 router.get('/koperasi/anggota', getKoperasiAnggota)
 router.get('/koperasi/anggota/:nik', getKoperasiAnggotaByNik)

@@ -31,6 +31,7 @@ export const JENIS = {
     PENARIKAN_SIMPANAN: 'PENARIKAN_SIMPANAN',
     PINJAMAN: 'PINJAMAN',
     ANGSURAN: 'ANGSURAN',
+    EXIT_CLEARANCE: 'EXIT_CLEARANCE',
 }
 
 /** Label tampilan untuk UI & laporan. */
@@ -41,6 +42,7 @@ export const JENIS_LABEL = {
     [JENIS.PENARIKAN_SIMPANAN]: 'Penarikan Simpanan',
     [JENIS.PINJAMAN]: 'Pinjaman',
     [JENIS.ANGSURAN]: 'Angsuran',
+    [JENIS.EXIT_CLEARANCE]: 'Exit Clearance',
 }
 
 export const JENIS_LIST = Object.values(JENIS)

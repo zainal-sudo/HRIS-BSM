@@ -8,9 +8,13 @@ import { formatNumber } from "@/utils/format";
  * - Saat fokus: tampil angka mentah + terseleksi semua, tinggal ketik.
  * - v-model selalu number (kosong = 0), siap disimpan ke backend.
  */
-const props = withDefaults(defineProps<{ modelValue?: number | null }>(), {
-  modelValue: 0,
-});
+const props = withDefaults(
+  defineProps<{ modelValue?: number | null; liveFormat?: boolean }>(),
+  {
+    modelValue: 0,
+    liveFormat: false,
+  }
+);
 const emit = defineEmits<{ (e: "update:modelValue", v: number): void }>();
 
 const focused = ref(false);
@@ -24,19 +28,41 @@ const num = (v: unknown): number => {
 function onFocus(e: FocusEvent) {
   focused.value = true;
   const n = Math.trunc(num(props.modelValue));
-  draft.value = n === 0 ? "" : String(n);
+  draft.value = n === 0 ? "" : props.liveFormat ? formatNumber(n) : String(n);
   const el = e.target as HTMLInputElement;
   requestAnimationFrame(() => el.select());
 }
 
+function posSetelahDigit(teks: string, jumlahDigit: number): number {
+  if (jumlahDigit <= 0) return 0;
+  let count = 0;
+  for (let i = 0; i < teks.length; i++) {
+    if (/\d/.test(teks[i])) {
+      count += 1;
+      if (count >= jumlahDigit) return i + 1;
+    }
+  }
+  return teks.length;
+}
+
 function onInput(e: Event) {
   const el = e.target as HTMLInputElement;
+  const caret = el.selectionStart ?? el.value.length;
+  const digitsBefore = el.value.slice(0, caret).replace(/[^\d]/g, "").length;
   // Hanya digit; buang nol di depan agar "0" + ketikan tidak menempel
   const digits = el.value.replace(/[^\d]/g, "").replace(/^0+(?=\d)/, "");
-  draft.value = digits;
-  // Tulis balik agar posisi kursor tetap (tidak ada format ulang saat mengetik)
-  if (el.value !== digits) el.value = digits;
-  emit("update:modelValue", digits === "" ? 0 : Number(digits));
+  const numeric = digits === "" ? 0 : Number(digits);
+  const nextVal = props.liveFormat && digits !== "" ? formatNumber(numeric) : digits;
+  draft.value = nextVal;
+  // Tulis balik agar posisi kursor tetap
+  if (el.value !== nextVal) {
+    el.value = nextVal;
+    if (props.liveFormat) {
+      const nextPos = posSetelahDigit(nextVal, digitsBefore);
+      el.setSelectionRange(nextPos, nextPos);
+    }
+  }
+  emit("update:modelValue", numeric);
 }
 
 function onBlur() {

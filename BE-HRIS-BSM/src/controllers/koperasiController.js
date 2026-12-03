@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx'
 import pool from '../config/database.js'
 import { success, error } from '../helpers/response.js'
+import { buildOrderBy, applyAllColumnFilters } from '../helpers/browse.js'
 import {
     num,
     normalizeNik,
@@ -85,6 +86,26 @@ export const getSummary = async (req, res, next) => {
     }
 }
 
+const BROWSE_COLUMNS_ANGGOTA = {
+    nik: 'a.kop_nik',
+    nama: "COALESCE(NULLIF(k.kar_nama, ''), a.kop_nama)",
+    unit: "COALESCE(u.nm_unit, '')",
+    jabatan: "COALESCE(j.nm_jabat, '')",
+    simpanan: 'COALESCE(a.kop_saldo_simpanan, 0)',
+    hutang: 'COALESCE(a.kop_saldo_hutang, 0)',
+    cicilan: 'COALESCE(a.kop_cicilan_bulanan, 0)',
+    status: 'COALESCE(a.kop_status, 1)',
+}
+const NUMERIC_COLUMNS_ANGGOTA = new Set(['simpanan', 'hutang', 'cicilan'])
+
+function normStatusKop(value) {
+    const s = String(value ?? '').trim().toLowerCase()
+    if (!s) return null
+    if (s === '0' || s.includes('nonaktif') || s.includes('tidak')) return '0'
+    if (s === '1' || s.includes('aktif')) return '1'
+    return null
+}
+
 /**
  * GET /api/koperasi/anggota?q=&status=&page=&limit=
  */
@@ -94,26 +115,73 @@ export const getAnggota = async (req, res, next) => {
         const q = String(req.query.q || '').trim()
         const status = String(req.query.status ?? '').trim()
 
-        const where = []
+        let whereClause = 'WHERE 1=1'
         const params = []
         if (q) {
-            where.push('(a.kop_nik LIKE ? OR a.kop_nama LIKE ? OR k.kar_nama LIKE ?)')
+            whereClause += ' AND (a.kop_nik LIKE ? OR a.kop_nama LIKE ? OR k.kar_nama LIKE ?)'
             const like = `%${q}%`
             params.push(like, like, like)
         }
         if (status === '1' || status === '0') {
-            where.push('a.kop_status = ?')
+            whereClause += ' AND COALESCE(a.kop_status, 1) = ?'
             params.push(toInt(status))
         }
-        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+
+        const browseQuery = { ...req.query }
+        if (browseQuery.filter_status !== undefined) {
+            const v = normStatusKop(browseQuery.filter_status)
+            if (v !== null) browseQuery.filter_status = v
+            else delete browseQuery.filter_status
+        }
+        const setKey = browseQuery.filterSet_status !== undefined
+            ? 'filterSet_status'
+            : browseQuery['filterSet_status[]'] !== undefined ? 'filterSet_status[]' : null
+        if (setKey) {
+            const raw = browseQuery[setKey]
+            const vals = [...new Set((Array.isArray(raw) ? raw : [raw])
+                .map(normStatusKop)
+                .filter((v) => v !== null))]
+            if (vals.length > 0) browseQuery[setKey] = vals
+            else delete browseQuery[setKey]
+        }
+
+        // ?distinct=<kolom> -> daftar nilai unik untuk popup filter kolom
+        if (req.query.distinct && BROWSE_COLUMNS_ANGGOTA[req.query.distinct]) {
+            const target = req.query.distinct
+            const scoped = applyAllColumnFilters(whereClause, params, browseQuery, BROWSE_COLUMNS_ANGGOTA, target)
+            const colExpr = BROWSE_COLUMNS_ANGGOTA[target]
+            if (target === 'status') {
+                const [drows] = await pool.query(
+                    `SELECT DISTINCT CASE WHEN ${colExpr} = 1 THEN 'Aktif' ELSE 'Nonaktif' END AS value
+                     ${FROM_ANGGOTA} ${scoped.clause}
+                     ORDER BY value`,
+                    scoped.params
+                )
+                return success(res, drows.map((r) => r.value))
+            }
+            const notEmpty = NUMERIC_COLUMNS_ANGGOTA.has(target)
+                ? `${colExpr} IS NOT NULL`
+                : `${colExpr} IS NOT NULL AND ${colExpr} <> ''`
+            const [drows] = await pool.query(
+                `SELECT DISTINCT ${colExpr} AS value
+                 ${FROM_ANGGOTA} ${scoped.clause} AND ${notEmpty}
+                 ORDER BY value
+                 LIMIT 500`,
+                scoped.params
+            )
+            return success(res, drows.map((r) => r.value))
+        }
+
+        const filtered = applyAllColumnFilters(whereClause, params, browseQuery, BROWSE_COLUMNS_ANGGOTA)
+        const orderBy = buildOrderBy(req.query, BROWSE_COLUMNS_ANGGOTA, 'ORDER BY a.kop_nama ASC')
 
         const [countRows] = await pool.query(
             `SELECT COUNT(*) AS total,
                     COALESCE(SUM(a.kop_saldo_simpanan), 0) AS simpanan,
                     COALESCE(SUM(a.kop_saldo_hutang), 0) AS hutang,
                     COALESCE(SUM(a.kop_cicilan_bulanan), 0) AS cicilan
-             ${FROM_ANGGOTA} ${whereSql}`,
-            params
+             ${FROM_ANGGOTA} ${filtered.clause}`,
+            filtered.params
         )
         const total = toInt(countRows[0]?.total)
         const totals = {
@@ -123,10 +191,10 @@ export const getAnggota = async (req, res, next) => {
         }
 
         const [rows] = await pool.query(
-            `SELECT ${SELECT_ANGGOTA} ${FROM_ANGGOTA} ${whereSql}
-             ORDER BY a.kop_nama
+            `SELECT ${SELECT_ANGGOTA} ${FROM_ANGGOTA} ${filtered.clause}
+             ${orderBy}
              LIMIT ? OFFSET ?`,
-            [...params, limit, offset]
+            [...filtered.params, limit, offset]
         )
 
         success(res, {
@@ -159,6 +227,7 @@ export const getLookupAnggota = async (req, res, next) => {
         const [rows] = await pool.query(
             `SELECT a.kop_nik AS nik,
                     COALESCE(a.kop_nama, k.kar_nama, '') AS nama,
+                    COALESCE(a.kop_saldo_simpanan, 0) AS simpanan,
                     COALESCE(a.kop_saldo_hutang, 0) AS hutang,
                     COALESCE(a.kop_cicilan_bulanan, 0) AS cicilan
              ${FROM_ANGGOTA}
@@ -166,6 +235,31 @@ export const getLookupAnggota = async (req, res, next) => {
              ORDER BY a.kop_nama
              LIMIT 5000`,
             params
+        )
+        success(res, rows)
+    } catch (err) {
+        next(err)
+    }
+}
+
+/**
+ * GET /api/koperasi/karyawan/lookup
+ * Daftar karyawan aktif dari master tkaryawan yang belum terdaftar
+ * sebagai anggota koperasi (bantuan pencarian saat Tambah Anggota).
+ */
+export const getLookupKaryawan = async (req, res, next) => {
+    try {
+        const [rows] = await pool.query(
+            `SELECT k.kar_nik AS NIK,
+                    k.kar_nik_ktp AS NIK_KTP,
+                    k.kar_nama AS Nama,
+                    COALESCE(u.nm_unit, '') AS Unit
+               FROM tkaryawan k
+               LEFT JOIN tunit u ON u.kd_unit = k.kar_kd_unit
+               LEFT JOIN tkoperasi_anggota kp ON kp.kop_nik = k.kar_nik
+              WHERE k.kar_status_aktif = 1
+                AND kp.kop_nik IS NULL
+              ORDER BY k.kar_nama`
         )
         success(res, rows)
     } catch (err) {
@@ -362,6 +456,50 @@ export const deleteAnggota = async (req, res, next) => {
     }
 }
 
+const BROWSE_COLUMNS_TRANSAKSI = {
+    tanggal: "DATE_FORMAT(t.kop_tanggal, '%Y-%m-%d')",
+    nik: 't.kop_nik',
+    nama: "COALESCE(NULLIF(a.kop_nama, ''), k.kar_nama, '')",
+    jenis: 't.kop_jenis',
+    jumlah: 't.kop_jumlah',
+    sumber: 't.kop_sumber',
+    periode: "CASE WHEN t.kop_periode IS NOT NULL AND t.kop_tahun IS NOT NULL THEN CONCAT(t.kop_periode, '/', t.kop_tahun) ELSE '-' END",
+    keterangan: "COALESCE(t.kop_keterangan, '')",
+}
+const NUMERIC_COLUMNS_TRANSAKSI = new Set(['jumlah'])
+
+function normMapValue(value, labelMap) {
+    const s = String(value ?? '').trim()
+    if (!s) return null
+    if (labelMap[s]) return s
+    const lower = s.toLowerCase()
+    for (const [code, label] of Object.entries(labelMap)) {
+        if (code.toLowerCase() === lower || String(label).toLowerCase() === lower) {
+            return code
+        }
+    }
+    return null
+}
+
+function normBrowseQueryMap(browseQuery, alias, labelMap) {
+    if (browseQuery[`filter_${alias}`] !== undefined) {
+        const v = normMapValue(browseQuery[`filter_${alias}`], labelMap)
+        if (v !== null) browseQuery[`filter_${alias}`] = v
+        else delete browseQuery[`filter_${alias}`]
+    }
+    const setKey = browseQuery[`filterSet_${alias}`] !== undefined
+        ? `filterSet_${alias}`
+        : browseQuery[`filterSet_${alias}[]`] !== undefined ? `filterSet_${alias}[]` : null
+    if (setKey) {
+        const raw = browseQuery[setKey]
+        const vals = [...new Set((Array.isArray(raw) ? raw : [raw])
+            .map((x) => normMapValue(x, labelMap))
+            .filter((v) => v !== null))]
+        if (vals.length > 0) browseQuery[setKey] = vals
+        else delete browseQuery[setKey]
+    }
+}
+
 /**
  * GET /api/koperasi/transaksi
  * Filter: nik, jenis, sumber, periode, tahun, dari, sampai, q, page, limit
@@ -369,59 +507,86 @@ export const deleteAnggota = async (req, res, next) => {
 export const getTransaksi = async (req, res, next) => {
     try {
         const { page, limit, offset } = getPaging(req)
-        const where = []
+        let whereClause = 'WHERE 1=1'
         const params = []
 
         const nik = normalizeNik(req.query.nik)
         if (nik) {
-            where.push('t.kop_nik = ?')
+            whereClause += ' AND t.kop_nik = ?'
             params.push(nik)
         }
         const jenis = String(req.query.jenis || '').trim()
         if (jenis) {
-            where.push('t.kop_jenis = ?')
+            whereClause += ' AND t.kop_jenis = ?'
             params.push(jenis)
         }
         const sumber = String(req.query.sumber || '').trim()
         if (sumber) {
-            where.push('t.kop_sumber = ?')
+            whereClause += ' AND t.kop_sumber = ?'
             params.push(sumber)
         }
         const periode = toInt(req.query.periode)
         if (periode) {
-            where.push('t.kop_periode = ?')
+            whereClause += ' AND t.kop_periode = ?'
             params.push(periode)
         }
         const tahun = toInt(req.query.tahun)
         if (tahun) {
-            where.push('t.kop_tahun = ?')
+            whereClause += ' AND t.kop_tahun = ?'
             params.push(tahun)
         }
         const dari = tanggalSql(req.query.dari)
         if (dari) {
-            where.push('t.kop_tanggal >= ?')
+            whereClause += ' AND t.kop_tanggal >= ?'
             params.push(dari)
         }
         const sampai = tanggalSql(req.query.sampai)
         if (sampai) {
-            where.push('t.kop_tanggal <= ?')
+            whereClause += ' AND t.kop_tanggal <= ?'
             params.push(sampai)
         }
         const q = String(req.query.q || '').trim()
         if (q) {
-            where.push('(t.kop_nik LIKE ? OR a.kop_nama LIKE ? OR k.kar_nama LIKE ? OR t.kop_keterangan LIKE ?)')
+            whereClause += ' AND (t.kop_nik LIKE ? OR a.kop_nama LIKE ? OR k.kar_nama LIKE ? OR t.kop_keterangan LIKE ?)'
             const like = `%${q}%`
             params.push(like, like, like, like)
         }
-        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+
+        const browseQuery = { ...req.query }
+        normBrowseQueryMap(browseQuery, 'jenis', JENIS_LABEL)
+        normBrowseQueryMap(browseQuery, 'sumber', SUMBER_LABEL)
+
+        const FROM_TRANSAKSI = `
+            FROM tkoperasi_transaksi t
+            LEFT JOIN tkoperasi_anggota a ON a.kop_nik = t.kop_nik
+            LEFT JOIN tkaryawan k ON k.kar_nik = t.kop_nik`
+
+        if (req.query.distinct && BROWSE_COLUMNS_TRANSAKSI[req.query.distinct]) {
+            const target = req.query.distinct
+            const scoped = applyAllColumnFilters(whereClause, params, browseQuery, BROWSE_COLUMNS_TRANSAKSI, target)
+            const colExpr = BROWSE_COLUMNS_TRANSAKSI[target]
+            const notEmpty = NUMERIC_COLUMNS_TRANSAKSI.has(target)
+                ? `${colExpr} IS NOT NULL`
+                : `${colExpr} IS NOT NULL AND ${colExpr} <> ''`
+            const [drows] = await pool.query(
+                `SELECT DISTINCT ${colExpr} AS value
+                 ${FROM_TRANSAKSI} ${scoped.clause} AND ${notEmpty}
+                 ORDER BY value
+                 LIMIT 500`,
+                scoped.params
+            )
+            let values = drows.map((r) => r.value)
+            if (target === 'jenis') values = values.map((v) => JENIS_LABEL[v] || v)
+            if (target === 'sumber') values = values.map((v) => SUMBER_LABEL[v] || v)
+            return success(res, values)
+        }
+
+        const filtered = applyAllColumnFilters(whereClause, params, browseQuery, BROWSE_COLUMNS_TRANSAKSI)
+        const orderBy = buildOrderBy(req.query, BROWSE_COLUMNS_TRANSAKSI, 'ORDER BY t.kop_tanggal DESC, t.kop_trx_id DESC')
 
         const [countRows] = await pool.query(
-            `SELECT COUNT(*) AS total
-               FROM tkoperasi_transaksi t
-               LEFT JOIN tkoperasi_anggota a ON a.kop_nik = t.kop_nik
-               LEFT JOIN tkaryawan k ON k.kar_nik = t.kop_nik
-             ${whereSql}`,
-            params
+            `SELECT COUNT(*) AS total ${FROM_TRANSAKSI} ${filtered.clause}`,
+            filtered.params
         )
         const total = toInt(countRows[0]?.total)
 
@@ -429,8 +594,8 @@ export const getTransaksi = async (req, res, next) => {
             `SELECT
                 t.kop_trx_id AS id,
                 t.kop_nik AS nik,
-                COALESCE(a.kop_nama, k.kar_nama, '') AS nama,
-                t.kop_tanggal AS tanggal,
+                COALESCE(NULLIF(a.kop_nama, ''), k.kar_nama, '') AS nama,
+                DATE_FORMAT(t.kop_tanggal, '%Y-%m-%d') AS tanggal,
                 t.kop_periode AS periode,
                 t.kop_tahun AS tahun,
                 t.kop_jenis AS jenis,
@@ -439,13 +604,11 @@ export const getTransaksi = async (req, res, next) => {
                 COALESCE(t.kop_ref, '') AS ref,
                 COALESCE(t.kop_keterangan, '') AS keterangan,
                 t.kop_created_at AS dibuat
-               FROM tkoperasi_transaksi t
-               LEFT JOIN tkoperasi_anggota a ON a.kop_nik = t.kop_nik
-               LEFT JOIN tkaryawan k ON k.kar_nik = t.kop_nik
-             ${whereSql}
-             ORDER BY t.kop_tanggal DESC, t.kop_trx_id DESC
+               ${FROM_TRANSAKSI}
+             ${filtered.clause}
+             ${orderBy}
              LIMIT ? OFFSET ?`,
-            [...params, limit, offset]
+            [...filtered.params, limit, offset]
         )
 
         const [totalRows] = await pool.query(
@@ -453,12 +616,11 @@ export const getTransaksi = async (req, res, next) => {
                 COALESCE(SUM(CASE WHEN t.kop_jenis IN ('SIMPANAN_POKOK','SIMPANAN_WAJIB','SIMPANAN_SUKARELA') THEN t.kop_jumlah ELSE 0 END), 0) AS simpanan,
                 COALESCE(SUM(CASE WHEN t.kop_jenis = 'PENARIKAN_SIMPANAN' THEN t.kop_jumlah ELSE 0 END), 0) AS penarikan,
                 COALESCE(SUM(CASE WHEN t.kop_jenis = 'PINJAMAN' THEN t.kop_jumlah ELSE 0 END), 0) AS pinjaman,
-                COALESCE(SUM(CASE WHEN t.kop_jenis = 'ANGSURAN' THEN t.kop_jumlah ELSE 0 END), 0) AS angsuran
-               FROM tkoperasi_transaksi t
-               LEFT JOIN tkoperasi_anggota a ON a.kop_nik = t.kop_nik
-               LEFT JOIN tkaryawan k ON k.kar_nik = t.kop_nik
-             ${whereSql}`,
-            params
+                COALESCE(SUM(CASE WHEN t.kop_jenis = 'ANGSURAN' THEN t.kop_jumlah ELSE 0 END), 0) AS angsuran,
+                COALESCE(SUM(t.kop_jumlah), 0) AS total_jumlah
+               ${FROM_TRANSAKSI}
+             ${filtered.clause}`,
+            filtered.params
         )
 
         const data = rows.map((r) => ({
@@ -493,14 +655,18 @@ export const createTransaksi = async (req, res, next) => {
         const jumlah = num(body.jumlah)
         const tanggal = tanggalSql(body.tanggal) || new Date().toISOString().slice(0, 10)
         const keterangan = String(body.keterangan || '').trim() || null
+        const tenor = Math.max(0, toInt(body.tenor))
+        const cicilanReq = body.cicilan !== undefined && body.cicilan !== null ? Math.max(0, num(body.cicilan)) : 0
 
         if (!nik) return error(res, 'Anggota wajib dipilih', 400)
         if (!isJenisValid(jenis)) return error(res, 'Jenis transaksi tidak valid', 400)
-        if (jumlah <= 0) return error(res, 'Jumlah harus lebih dari 0', 400)
+        if (jenis !== JENIS.EXIT_CLEARANCE && jumlah <= 0) {
+            return error(res, 'Jumlah harus lebih dari 0', 400)
+        }
 
         await conn.beginTransaction()
         const [anggota] = await conn.query(
-            'SELECT kop_nama, kop_saldo_simpanan, kop_saldo_hutang FROM tkoperasi_anggota WHERE kop_nik = ? FOR UPDATE',
+            'SELECT kop_nama, kop_saldo_simpanan, kop_saldo_hutang, kop_cicilan_bulanan, kop_status FROM tkoperasi_anggota WHERE kop_nik = ? FOR UPDATE',
             [nik]
         )
         if (anggota.length === 0) {
@@ -508,6 +674,40 @@ export const createTransaksi = async (req, res, next) => {
             return error(res, 'Anggota koperasi tidak ditemukan', 404)
         }
         const a = anggota[0]
+
+        if (jenis === JENIS.EXIT_CLEARANCE) {
+            if (toInt(a.kop_status, 1) === 0) {
+                await conn.rollback()
+                return error(res, 'Anggota koperasi sudah berstatus nonaktif', 400)
+            }
+            const simpanan = num(a.kop_saldo_simpanan)
+            const hutang = num(a.kop_saldo_hutang)
+            const cicilan = num(a.kop_cicilan_bulanan)
+            const netJumlah = simpanan - hutang
+            const refSnap = `CLEAR:${simpanan}:${hutang}:${cicilan}`
+            const ketFinal = keterangan ||
+                `Exit Clearance (Simpanan ${simpanan.toLocaleString('id-ID')} - Hutang ${hutang.toLocaleString('id-ID')})`
+
+            await conn.query(
+                `INSERT INTO tkoperasi_transaksi
+                    (kop_nik, kop_tanggal, kop_periode, kop_tahun, kop_jenis,
+                     kop_jumlah, kop_sumber, kop_ref, kop_keterangan)
+                 VALUES (?, ?, NULL, NULL, ?, ?, 'MANUAL', ?, ?)`,
+                [nik, tanggal, jenis, netJumlah, refSnap, ketFinal]
+            )
+            await conn.query(
+                `UPDATE tkoperasi_anggota
+                    SET kop_saldo_simpanan = 0,
+                        kop_saldo_hutang = 0,
+                        kop_cicilan_bulanan = 0,
+                        kop_status = 0
+                  WHERE kop_nik = ?`,
+                [nik]
+            )
+            await conn.commit()
+
+            return success(res, { nik, jenis, jumlah: netJumlah }, 'Exit Clearance koperasi berhasil disimpan', 201)
+        }
 
         if (jenis === JENIS.ANGSURAN && jumlah > num(a.kop_saldo_hutang)) {
             await conn.rollback()
@@ -519,17 +719,31 @@ export const createTransaksi = async (req, res, next) => {
         }
 
         const delta = deltaSaldo(jenis, jumlah)
+        let refVal = null
+        let cicilanBaru = 0
+        if (jenis === JENIS.PINJAMAN) {
+            cicilanBaru = cicilanReq > 0 ? cicilanReq : (tenor > 0 ? Math.round(jumlah / tenor) : 0)
+            if (cicilanBaru > 0) {
+                refVal = `CICIL:${num(a.kop_cicilan_bulanan)}`
+            }
+        }
         await conn.query(
             `INSERT INTO tkoperasi_transaksi
                 (kop_nik, kop_tanggal, kop_periode, kop_tahun, kop_jenis,
                  kop_jumlah, kop_sumber, kop_ref, kop_keterangan)
-             VALUES (?, ?, NULL, NULL, ?, ?, 'MANUAL', NULL, ?)`,
-            [nik, tanggal, jenis, jumlah, keterangan]
+             VALUES (?, ?, NULL, NULL, ?, ?, 'MANUAL', ?, ?)`,
+            [nik, tanggal, jenis, jumlah, refVal, keterangan]
         )
         await applySaldoDelta(conn, nik, delta)
+        if (cicilanBaru > 0) {
+            await conn.query(
+                'UPDATE tkoperasi_anggota SET kop_cicilan_bulanan = ? WHERE kop_nik = ?',
+                [cicilanBaru, nik]
+            )
+        }
         await conn.commit()
 
-        success(res, { nik, jenis, jumlah }, 'Transaksi koperasi berhasil disimpan', 201)
+        success(res, { nik, jenis, jumlah, cicilan: cicilanBaru || undefined }, 'Transaksi koperasi berhasil disimpan', 201)
     } catch (err) {
         try { await conn.rollback() } catch { /* abaikan */ }
         next(err)
@@ -562,12 +776,36 @@ export const deleteTransaksi = async (req, res, next) => {
             return error(res, 'Transaksi potong gaji tidak dapat dihapus. Simpan ulang Proses Gaji periode tersebut.', 400)
         }
 
-        const delta = deltaSaldo(trx.kop_jenis, trx.kop_jumlah)
-        if (delta) {
-            await applySaldoDelta(conn, trx.kop_nik, {
-                simpanan: -delta.simpanan,
-                hutang: -delta.hutang,
-            })
+        if (trx.kop_jenis === JENIS.EXIT_CLEARANCE) {
+            const m = /^CLEAR:(-?[\d.]+):(-?[\d.]+):(-?[\d.]+)$/.exec(String(trx.kop_ref || ''))
+            if (m) {
+                await conn.query(
+                    `UPDATE tkoperasi_anggota
+                        SET kop_saldo_simpanan = ?,
+                            kop_saldo_hutang = ?,
+                            kop_cicilan_bulanan = ?,
+                            kop_status = 1
+                      WHERE kop_nik = ?`,
+                    [num(m[1]), num(m[2]), num(m[3]), trx.kop_nik]
+                )
+            }
+        } else {
+            const delta = deltaSaldo(trx.kop_jenis, trx.kop_jumlah)
+            if (delta) {
+                await applySaldoDelta(conn, trx.kop_nik, {
+                    simpanan: -delta.simpanan,
+                    hutang: -delta.hutang,
+                })
+            }
+            if (trx.kop_jenis === JENIS.PINJAMAN) {
+                const mc = /^CICIL:(-?[\d.]+)$/.exec(String(trx.kop_ref || ''))
+                if (mc) {
+                    await conn.query(
+                        'UPDATE tkoperasi_anggota SET kop_cicilan_bulanan = ? WHERE kop_nik = ?',
+                        [num(mc[1]), trx.kop_nik]
+                    )
+                }
+            }
         }
         await conn.query('DELETE FROM tkoperasi_transaksi WHERE kop_trx_id = ?', [id])
         await conn.commit()

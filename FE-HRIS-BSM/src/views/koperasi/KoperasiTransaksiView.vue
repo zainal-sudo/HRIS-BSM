@@ -3,8 +3,10 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue"
 import { useToast } from "vue-toastification";
 import MsIcon from "@/components/MsIcon.vue";
 import CurrencyInput from "@/components/CurrencyInput.vue";
+import ColumnFilterPopup from "@/components/ColumnFilterPopup.vue";
 import { api, getErrorMessage } from "@/api/axios";
 import { formatNumber, todaySql } from "@/utils/format";
+import { nextSort, sortIconName, type SortDir } from "@/utils/table";
 
 /**
  * Koperasi - Transaksi
@@ -16,6 +18,7 @@ import { formatNumber, todaySql } from "@/utils/format";
 interface AnggotaLookup {
   nik: string;
   nama: string;
+  simpanan?: number;
   hutang: number;
   cicilan: number;
 }
@@ -40,12 +43,14 @@ interface Ringkasan {
   penarikan?: number;
   pinjaman?: number;
   angsuran?: number;
+  total_jumlah?: number;
 }
 
 const JENIS_OPTIONS = [
   { value: "PINJAMAN", label: "Pinjaman" },
   { value: "ANGSURAN", label: "Angsuran" },
   { value: "SIMPANAN_POKOK", label: "Simpanan Pokok" },
+  { value: "EXIT_CLEARANCE", label: "Exit Clearance" },
 ];
 
 const SUMBER_OPTIONS = [
@@ -69,6 +74,79 @@ const jenisFilter = ref("");
 const sumberFilter = ref("");
 const anggotaList = ref<AnggotaLookup[]>([]);
 
+const columns = [
+  { key: "tanggal", label: "Tanggal", width: "100px", align: "" },
+  { key: "nik", label: "NIK", width: "115px", align: "" },
+  { key: "nama", label: "Nama", width: "180px", align: "" },
+  { key: "jenis", label: "Jenis", width: "150px", align: "" },
+  { key: "jumlah", label: "Jumlah", width: "130px", align: "r" },
+  { key: "sumber", label: "Sumber", width: "105px", align: "" },
+  { key: "periode", label: "Periode", width: "80px", align: "c" },
+  { key: "keterangan", label: "Keterangan", width: "", align: "" },
+] as const;
+
+const sortBy = ref<string | null>(null);
+const sortDir = ref<SortDir | null>(null);
+const filterSets = reactive<Record<string, string[]>>({});
+const openFilterKey = ref<string | null>(null);
+
+const hasColFilters = computed(() =>
+  Object.values(filterSets).some((arr) => Array.isArray(arr) && arr.length > 0)
+);
+
+function isFilterActive(key: string): boolean {
+  return !!filterSets[key] && filterSets[key].length > 0;
+}
+
+function toggleFilterPopup(key: string) {
+  openFilterKey.value = openFilterKey.value === key ? null : key;
+}
+
+function toggleSort(key: string) {
+  const s = nextSort(sortBy.value, sortDir.value, key);
+  sortBy.value = s.key;
+  sortDir.value = s.dir;
+  page.value = 1;
+  void muatData();
+}
+
+function sortIcon(key: string): string {
+  return sortIconName(key, sortBy.value, sortDir.value);
+}
+
+async function fetchDistinct(key: string): Promise<(string | number)[]> {
+  const params: Record<string, any> = {
+    distinct: key,
+    q: kataKunci.value.trim(),
+    jenis: jenisFilter.value,
+    sumber: sumberFilter.value,
+  };
+  for (const [k, arr] of Object.entries(filterSets)) {
+    if (k !== key && Array.isArray(arr) && arr.length > 0) {
+      params[`filterSet_${k}`] = arr;
+    }
+  }
+  const { data } = await api.get("/koperasi/transaksi", { params });
+  return (data.data || []) as (string | number)[];
+}
+
+function applyFilterSet(key: string, values: string[]) {
+  if (values.length === 0) {
+    delete filterSets[key];
+  } else {
+    filterSets[key] = values;
+  }
+  openFilterKey.value = null;
+  page.value = 1;
+  void muatData();
+}
+
+function clearColFilters() {
+  for (const k of Object.keys(filterSets)) delete filterSets[k];
+  page.value = 1;
+  void muatData();
+}
+
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const num = (v: unknown): number => {
@@ -89,15 +167,21 @@ async function muatAnggota() {
 async function muatData() {
   loading.value = true;
   try {
-    const { data } = await api.get("/koperasi/transaksi", {
-      params: {
-        q: kataKunci.value.trim(),
-        jenis: jenisFilter.value,
-        sumber: sumberFilter.value,
-        page: page.value,
-        limit,
-      },
-    });
+    const params: Record<string, any> = {
+      q: kataKunci.value.trim(),
+      jenis: jenisFilter.value,
+      sumber: sumberFilter.value,
+      page: page.value,
+      limit,
+    };
+    if (sortBy.value && sortDir.value) {
+      params.sort_by = sortBy.value;
+      params.sort_dir = sortDir.value;
+    }
+    for (const [k, arr] of Object.entries(filterSets)) {
+      if (Array.isArray(arr) && arr.length > 0) params[`filterSet_${k}`] = arr;
+    }
+    const { data } = await api.get("/koperasi/transaksi", { params });
     const d = data.data || {};
     rows.value = d.rows || [];
     total.value = num(d.total);
@@ -138,6 +222,8 @@ const form = reactive({
   tanggal: todaySql(),
   jenis: "PINJAMAN",
   jumlah: 0,
+  tenor: null as number | null,
+  cicilan: 0,
   keterangan: "",
 });
 
@@ -148,17 +234,99 @@ const anggotaOptions = computed(() =>
   }))
 );
 
-const anggotaTerpilih = computed(() =>
-  anggotaList.value.find((a) => a.nik === form.nik) || null
+const anggotaTerpilih = ref<AnggotaLookup | null>(null);
+
+watch(
+  () => form.nik,
+  async (nik) => {
+    if (!nik) {
+      anggotaTerpilih.value = null;
+      return;
+    }
+    const dariDaftar = anggotaList.value.find((a) => a.nik === nik) || null;
+    anggotaTerpilih.value = dariDaftar;
+    try {
+      const { data } = await api.get(`/koperasi/anggota/${encodeURIComponent(nik)}`);
+      if (form.nik === nik && data?.data) {
+        anggotaTerpilih.value = {
+          nik: data.data.nik,
+          nama: data.data.nama_karyawan || data.data.nama,
+          simpanan: num(data.data.simpanan),
+          hutang: num(data.data.hutang),
+          cicilan: num(data.data.cicilan),
+        };
+      }
+    } catch {
+      /* gunakan nilai dari lookup bila gagal ambil detail */
+    }
+  }
 );
+
+const isExitClearance = computed(() => form.jenis === "EXIT_CLEARANCE");
+const isPinjaman = computed(() => form.jenis === "PINJAMAN");
+
+watch(
+  [() => form.jenis, () => form.jumlah, () => form.tenor],
+  ([jenis, jumlah, tenor]) => {
+    if (jenis !== "PINJAMAN") {
+      form.tenor = null;
+      form.cicilan = 0;
+      return;
+    }
+    const t = num(tenor);
+    const j = num(jumlah);
+    form.cicilan = t > 0 && j > 0 ? Math.round(j / t) : 0;
+  }
+);
+
+const exitClearanceJumlah = computed(() => {
+  if (!anggotaTerpilih.value) return 0;
+  return num(anggotaTerpilih.value.simpanan) - num(anggotaTerpilih.value.hutang);
+});
+
+const estimasiSaldo = computed(() => {
+  if (!anggotaTerpilih.value) return null;
+  const hutang = num(anggotaTerpilih.value.hutang);
+  const simpanan = num(anggotaTerpilih.value.simpanan);
+  if (isExitClearance.value) {
+    const net = exitClearanceJumlah.value;
+    const ket =
+      net > 0
+        ? "Pengembalian ke karyawan"
+        : net < 0
+          ? "Kekurangan bayar karyawan"
+          : "Impas (lunas)";
+    return {
+      label: `Exit Clearance (${ket}) — simpanan & hutang menjadi 0, status nonaktif`,
+      nilai: net,
+      danger: net < 0,
+    };
+  }
+  const jml = num(form.jumlah);
+  if (jml <= 0) return null;
+  if (form.jenis === "PINJAMAN") {
+    return { label: "Saldo hutang setelah transaksi", nilai: hutang + jml, danger: true };
+  }
+  if (form.jenis === "ANGSURAN") {
+    return { label: "Sisa hutang setelah transaksi", nilai: Math.max(0, hutang - jml), danger: hutang - jml > 0 };
+  }
+  if (form.jenis === "SIMPANAN_POKOK") {
+    return { label: "Saldo simpanan setelah transaksi", nilai: simpanan + jml, danger: false };
+  }
+  return null;
+});
 
 function bukaTambah() {
   form.nik = null;
   form.tanggal = todaySql();
   form.jenis = "PINJAMAN";
   form.jumlah = 0;
+  form.tenor = null;
+  form.cicilan = 0;
   form.keterangan = "";
+  anggotaTerpilih.value = null;
   addOpen.value = true;
+  void muatAnggota();
 }
 
 async function simpanTransaksi() {
@@ -166,7 +334,8 @@ async function simpanTransaksi() {
     toast.warning("Pilih anggota terlebih dahulu");
     return;
   }
-  if (num(form.jumlah) <= 0) {
+  const jumlahKirim = isExitClearance.value ? exitClearanceJumlah.value : num(form.jumlah);
+  if (!isExitClearance.value && jumlahKirim <= 0) {
     toast.warning("Jumlah harus lebih dari 0");
     return;
   }
@@ -176,7 +345,9 @@ async function simpanTransaksi() {
       nik: form.nik,
       tanggal: form.tanggal,
       jenis: form.jenis,
-      jumlah: num(form.jumlah),
+      jumlah: jumlahKirim,
+      tenor: isPinjaman.value ? num(form.tenor) : undefined,
+      cicilan: isPinjaman.value ? num(form.cicilan) : undefined,
       keterangan: form.keterangan,
     });
     toast.success("Transaksi koperasi berhasil disimpan");
@@ -260,6 +431,9 @@ onMounted(() => {
         <button class="btn" :disabled="loading" @click="muatData">
           <MsIcon name="refresh" :size="15" /> {{ loading ? "Memuat..." : "Refresh" }}
         </button>
+        <button v-if="hasColFilters" class="btn" title="Hapus semua filter kolom" @click="clearColFilters">
+          <MsIcon name="filter_alt_off" :size="14" /> Reset Filter
+        </button>
       </div>
       <div class="toolbar-right">
         <button class="btn primary" @click="bukaTambah">
@@ -273,14 +447,36 @@ onMounted(() => {
         <table class="data-table">
           <thead>
             <tr>
-              <th style="width: 100px">Tanggal</th>
-              <th style="width: 115px">NIK</th>
-              <th style="width: 180px">Nama</th>
-              <th style="width: 150px">Jenis</th>
-              <th class="r" style="width: 130px">Jumlah</th>
-              <th style="width: 105px">Sumber</th>
-              <th class="c" style="width: 80px">Periode</th>
-              <th>Keterangan</th>
+              <th
+                v-for="(c, idx) in columns"
+                :key="c.key"
+                class="sortable"
+                :class="[c.align, { sorted: sortBy === c.key, 'filter-open': openFilterKey === c.key }]"
+                :style="c.width ? { width: c.width } : undefined"
+                title="Klik untuk mengurutkan"
+                @click="toggleSort(c.key)"
+              >
+                {{ c.label }}<MsIcon :name="sortIcon(c.key)" :size="12" className="th-sort" />
+                <button
+                  class="th-filter"
+                  :class="{ active: isFilterActive(c.key) || openFilterKey === c.key }"
+                  title="Filter kolom ini"
+                  @click.stop="toggleFilterPopup(c.key)"
+                >
+                  <MsIcon :name="isFilterActive(c.key) ? 'filter_alt' : 'filter_list'" :size="12" />
+                  <span v-if="isFilterActive(c.key)" class="filter-dot"></span>
+                </button>
+                <ColumnFilterPopup
+                  v-if="openFilterKey === c.key"
+                  :class="{ 'align-right': idx > columns.length / 2 }"
+                  :col-label="c.label"
+                  :selected="filterSets[c.key] || []"
+                  :fetch-values="() => fetchDistinct(c.key)"
+                  @apply="(vals) => applyFilterSet(c.key, vals)"
+                  @close="openFilterKey = null"
+                  @click.stop
+                />
+              </th>
               <th class="c" style="width: 55px">Aksi</th>
             </tr>
           </thead>
@@ -296,7 +492,7 @@ onMounted(() => {
               <td>{{ t.nik }}</td>
               <td :title="t.nama">{{ t.nama }}</td>
               <td>{{ t.jenis_label }}</td>
-              <td class="r">{{ fmt(t.jumlah) }}</td>
+              <td class="r" :class="{ 'txt-danger': num(t.jumlah) < 0 }">{{ fmt(t.jumlah) }}</td>
               <td>
                 <span class="src-badge" :class="t.sumber === 'GAJI' ? 'gaji' : 'manual'">
                   {{ t.sumber_label }}
@@ -316,6 +512,15 @@ onMounted(() => {
               </td>
             </tr>
           </tbody>
+          <tfoot v-if="rows.length > 0">
+            <tr>
+              <td colspan="4" class="r strong">TOTAL SEMUA</td>
+              <td class="r strong" :class="{ 'txt-danger': num(ringkasan.total_jumlah) < 0 }">
+                {{ fmt(ringkasan.total_jumlah || 0) }}
+              </td>
+              <td colspan="4"></td>
+            </tr>
+          </tfoot>
         </table>
       </div>
       <div class="table-foot">
@@ -355,8 +560,26 @@ onMounted(() => {
             class="mb-2"
           />
           <div v-if="anggotaTerpilih" class="anggota-info">
-            Sisa hutang: <b>{{ fmt(anggotaTerpilih.hutang) }}</b> ·
-            Cicilan/bulan: <b>{{ fmt(anggotaTerpilih.cicilan) }}</b>
+            <div class="anggota-info-grid">
+              <div>
+                <span class="ai-lbl">Saldo Hutang Saat Ini</span>
+                <b :class="{ 'ai-danger': num(anggotaTerpilih.hutang) > 0 }">
+                  {{ fmt(anggotaTerpilih.hutang) }}
+                </b>
+              </div>
+              <div>
+                <span class="ai-lbl">Cicilan / Bulan</span>
+                <b>{{ fmt(anggotaTerpilih.cicilan) }}</b>
+              </div>
+              <div>
+                <span class="ai-lbl">Saldo Simpanan</span>
+                <b>{{ fmt(anggotaTerpilih.simpanan || 0) }}</b>
+              </div>
+            </div>
+            <div v-if="estimasiSaldo" class="ai-est">
+              {{ estimasiSaldo.label }}:
+              <b :class="{ 'ai-danger': estimasiSaldo.danger }">{{ fmt(estimasiSaldo.nilai) }}</b>
+            </div>
           </div>
 
           <div class="field-grid">
@@ -371,9 +594,41 @@ onMounted(() => {
               </select>
             </div>
             <div>
-              <label class="lbl">Jumlah</label>
-              <CurrencyInput v-model="form.jumlah" class="dialog-money" />
+              <label class="lbl">{{ isExitClearance ? "Jumlah (Simpanan - Hutang)" : "Jumlah" }}</label>
+              <input
+                v-if="isExitClearance"
+                :value="anggotaTerpilih ? fmt(exitClearanceJumlah) : '0'"
+                type="text"
+                readonly
+                class="dialog-money readonly-money"
+                :class="{ 'txt-danger': exitClearanceJumlah < 0 }"
+              />
+              <CurrencyInput v-else v-model="form.jumlah" live-format class="dialog-money" />
             </div>
+            <template v-if="isPinjaman">
+              <div>
+                <label class="lbl">Dicicil Berapa Kali (Bln)</label>
+                <input
+                  v-model.number="form.tenor"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="Contoh: 12"
+                  class="dialog-money"
+                />
+              </div>
+              <div class="field-full">
+                <label class="lbl">Angsuran / Bulan (Otomatis = Jumlah / Cicilan)</label>
+                <CurrencyInput v-model="form.cicilan" live-format class="dialog-money" />
+                <div class="field-hint">
+                  {{
+                    num(form.cicilan) > 0
+                      ? "Cicilan bulanan anggota akan diperbarui ke nilai ini untuk Proses Gaji."
+                      : "Kosongkan / isi 0 jika cicilan bulanan anggota tidak diubah."
+                  }}
+                </div>
+              </div>
+            </template>
           </div>
           <v-textarea
             v-model="form.keterangan"
@@ -481,7 +736,7 @@ onMounted(() => {
 .btn.primary { background: #ffd479; border-color: #f0c26a; color: #33415c; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .table-card { border: 1px solid var(--ds-border, #b0b8c4); background: #fff; }
-.table-scroll { overflow: auto; max-height: 62vh; }
+.table-scroll { overflow: auto; min-height: 280px; max-height: 62vh; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .data-table th {
   position: sticky;
@@ -495,6 +750,42 @@ onMounted(() => {
   white-space: nowrap;
   z-index: 2;
 }
+.data-table th.r { text-align: right; }
+.data-table th.c { text-align: center; }
+.data-table th.sortable { cursor: pointer; user-select: none; }
+.data-table th.sortable:hover { background: #2e4468; }
+.data-table th.sorted { background: #31496f; }
+.data-table th.filter-open { z-index: 20; }
+.th-sort { vertical-align: middle; margin-left: 4px; opacity: 0.55; }
+th.sorted .th-sort { opacity: 1; }
+.th-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  vertical-align: middle;
+  position: relative;
+  border-radius: 3px;
+}
+.th-filter:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.th-filter.active { color: #ffd28a; }
+.th-filter .filter-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e8871e;
+}
+.data-table tfoot td { background: #eef2f9; font-weight: 700; }
+.strong { font-weight: 800; }
 .data-table td {
   padding: 4px 6px;
   border: 1px solid #d7dde5;
@@ -562,6 +853,10 @@ onMounted(() => {
   outline: none;
 }
 .dialog-money:focus { border-color: #3b5998; }
+.readonly-money { background: #f4f6fa; font-weight: 700; cursor: default; }
+.txt-danger { color: #c0392b; }
+.field-full { grid-column: 1 / -1; }
+.field-hint { margin-top: 3px; font-size: 10.5px; color: #6b7a90; }
 .dialog-select {
   width: 100%;
   height: 34px;
@@ -574,11 +869,34 @@ onMounted(() => {
   outline: none;
 }
 .anggota-info {
-  margin: -2px 0 8px;
-  padding: 6px 8px;
+  margin: -2px 0 10px;
+  padding: 8px 10px;
   border: 1px solid #cfe0f5;
   background: #eef5fd;
   color: #2d4d77;
+  font-size: 11px;
+}
+.anggota-info-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.ai-lbl {
+  display: block;
+  font-size: 10px;
+  color: #55637a;
+}
+.anggota-info-grid b {
+  font-size: 12.5px;
+  color: #1b2d4a;
+}
+.ai-danger {
+  color: #c0392b !important;
+}
+.ai-est {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #bfd4ee;
   font-size: 11px;
 }
 </style>
