@@ -76,6 +76,11 @@ const routes = [
     component: () => import("@/views/koperasi/KoperasiTransaksiView.vue"),
     meta: { requiresAuth: true, title: "Koperasi - Transaksi" },
   },
+  {
+    path: "/transaksi/koperasi-proses",
+    component: () => import("@/views/koperasi/KoperasiProsesBulananView.vue"),
+    meta: { requiresAuth: true, title: "Koperasi - Proses Bulanan" },
+  },
   { path: "/master/setting-gaji-n3", component: () => import("@/views/master/SettingGajiN3View.vue"), meta: { requiresAuth: true, title: "Setting Gaji N3" } },
   {
     path: "/master/setting-gaji-roti",

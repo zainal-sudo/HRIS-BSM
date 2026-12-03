@@ -52,12 +52,14 @@ export const SUMBER = {
     IMPORT: 'IMPORT',
     MANUAL: 'MANUAL',
     GAJI: 'GAJI',
+    PROSES: 'PROSES',
 }
 
 export const SUMBER_LABEL = {
     [SUMBER.IMPORT]: 'Import',
     [SUMBER.MANUAL]: 'Manual',
     [SUMBER.GAJI]: 'Potong Gaji',
+    [SUMBER.PROSES]: 'Proses Bulanan',
 }
 
 export const isJenisValid = (jenis) => JENIS_LIST.includes(String(jenis || ''))
@@ -158,38 +160,42 @@ export function akhirPeriode(periode, tahun) {
 }
 
 /**
- * Sinkronkan potongan gaji ke buku besar koperasi:
- *   - angsuran      -> mengurangi saldo hutang anggota
- *   - koperasi      -> menambah saldo simpanan pokok anggota
- *     (kolom "koperasi"/"simpankoperasi" di Proses Gaji)
+ * Sinkronkan transaksi koperasi periodik (potongan gaji maupun proses
+ * bulanan unit non-gaji) ke buku besar koperasi:
+ *   - angsuran                    -> mengurangi saldo hutang anggota
+ *   - koperasi / simpankoperasi   -> menambah saldo simpanan pokok anggota
  *
- * Idempoten per (periode, tahun, ref): transaksi GAJI lama pada periode
- * tersebut dibalik lalu dihapus, kemudian potongan dari payload ditulis
- * ulang. Jadi menyimpan ulang gaji pada periode yang sama tidak membuat
- * saldo bertambah/berkurang dua kali.
- *
- * Wajib dipanggil memakai koneksi/transaksi database utama (pool).
+ * Idempoten per (periode, tahun, sumber, ref): transaksi lama dengan
+ * penanda yang sama pada periode tersebut dibalik lalu dihapus sebelum
+ * menulis ulang.
  *
  * @param {object} conn      koneksi mysql2 (dalam transaksi)
  * @param {object} opts
  * @param {number} opts.periode
  * @param {number} opts.tahun
- * @param {Array}  opts.rows   payload gaji: [{ nik, angsuran, koperasi/simpankoperasi }]
- * @param {string} opts.ref    penanda modul, mis. 'PKRT'
+ * @param {Array}  opts.rows   [{ nik, angsuran, koperasi/simpankoperasi }]
+ * @param {string} opts.ref    penanda modul/unit, mis. 'PKRT' atau 'UNIT_7'
+ * @param {string} [opts.sumber] 'GAJI' (default) atau 'PROSES'
+ * @param {string} [opts.label]  label untuk keterangan transaksi
  * @returns {{dihapus:number, dicatat:number}}
  */
-export async function syncPotonganGaji(conn, { periode, tahun, rows = [], ref = 'PKRT' }) {
+export async function syncTransaksiPeriode(
+    conn,
+    { periode, tahun, rows = [], ref = 'PKRT', sumber = SUMBER.GAJI, label = '' }
+) {
     const p = parseInt(periode)
     const t = parseInt(tahun)
     if (!p || !t) return { dihapus: 0, dicatat: 0 }
+
+    const ketTag = label || (sumber === SUMBER.PROSES ? `proses bulanan ${ref}` : `gaji ${ref}`)
 
     const [lama] = await conn.query(
         `SELECT kop_trx_id, kop_nik, kop_jenis, kop_jumlah
            FROM tkoperasi_transaksi
           WHERE kop_periode = ? AND kop_tahun = ?
-            AND kop_sumber = 'GAJI' AND kop_ref = ?
+            AND kop_sumber = ? AND kop_ref = ?
           FOR UPDATE`,
-        [p, t, ref]
+        [p, t, sumber, ref]
     )
 
     for (const trx of lama) {
@@ -233,32 +239,32 @@ export async function syncPotonganGaji(conn, { periode, tahun, rows = [], ref = 
                 `INSERT INTO tkoperasi_transaksi
                     (kop_nik, kop_tanggal, kop_periode, kop_tahun, kop_jenis,
                      kop_jumlah, kop_sumber, kop_ref, kop_keterangan)
-                 VALUES (?, ?, ?, ?, 'ANGSURAN', ?, 'GAJI', ?, ?)
+                 VALUES (?, ?, ?, ?, 'ANGSURAN', ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
                     kop_jumlah = VALUES(kop_jumlah),
                     kop_tanggal = VALUES(kop_tanggal),
                     kop_ref = VALUES(kop_ref),
                     kop_keterangan = VALUES(kop_keterangan)`,
-                [nik, tanggal, p, t, jumlahAngsuran, ref, `Potongan angsuran gaji ${ref} ${p}/${t}`]
+                [nik, tanggal, p, t, jumlahAngsuran, sumber, ref, `Potongan angsuran ${ketTag} ${p}/${t}`]
             )
             await applySaldoDelta(conn, nik, { simpanan: 0, hutang: -jumlahAngsuran })
             dicatat += 1
         }
 
-        // Kolom koperasi di Proses Gaji = penambahan simpanan pokok anggota.
+        // Penambahan simpanan pokok anggota.
         const simpananPokok = num(r?.koperasi ?? r?.simpankoperasi)
         if (simpananPokok > 0) {
             await conn.query(
                 `INSERT INTO tkoperasi_transaksi
                     (kop_nik, kop_tanggal, kop_periode, kop_tahun, kop_jenis,
                      kop_jumlah, kop_sumber, kop_ref, kop_keterangan)
-                 VALUES (?, ?, ?, ?, 'SIMPANAN_POKOK', ?, 'GAJI', ?, ?)
+                 VALUES (?, ?, ?, ?, 'SIMPANAN_POKOK', ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE
                     kop_jumlah = VALUES(kop_jumlah),
                     kop_tanggal = VALUES(kop_tanggal),
                     kop_ref = VALUES(kop_ref),
                     kop_keterangan = VALUES(kop_keterangan)`,
-                [nik, tanggal, p, t, simpananPokok, ref, `Simpanan pokok gaji ${ref} ${p}/${t}`]
+                [nik, tanggal, p, t, simpananPokok, sumber, ref, `Simpanan pokok ${ketTag} ${p}/${t}`]
             )
             await applySaldoDelta(conn, nik, { simpanan: simpananPokok, hutang: 0 })
             dicatat += 1
@@ -266,4 +272,18 @@ export async function syncPotonganGaji(conn, { periode, tahun, rows = [], ref = 
     }
 
     return { dihapus: lama.length, dicatat }
+}
+
+/**
+ * Sinkronkan potongan gaji ke buku besar koperasi.
+ */
+export async function syncPotonganGaji(conn, { periode, tahun, rows = [], ref = 'PKRT' }) {
+    return syncTransaksiPeriode(conn, {
+        periode,
+        tahun,
+        rows,
+        ref,
+        sumber: SUMBER.GAJI,
+        label: `gaji ${ref}`,
+    })
 }

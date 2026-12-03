@@ -9,6 +9,7 @@ import {
     deltaSaldo,
     applySaldoDelta,
     hitungPotonganAnggota,
+    syncTransaksiPeriode,
     JENIS,
     JENIS_LABEL,
     SUMBER,
@@ -1020,6 +1021,217 @@ export const importExcel = async (req, res, next) => {
             updated,
             missingKaryawan,
         }, `Import koperasi selesai: ${inserted} baru, ${updated} diperbarui dari ${list.length} baris`)
+    } catch (err) {
+        try { await conn.rollback() } catch { /* abaikan */ }
+        next(err)
+    } finally {
+        conn.release()
+    }
+}
+
+const UNIT_PROSES_BULANAN = [
+    { kd_unit: '8', nama: 'UD Bina Sarana Medika', ref: 'UNIT_8' },
+    { kd_unit: '7', nama: 'PT Kalirejo Makmur', ref: 'UNIT_7' },
+]
+const DEFAULT_SIMPANAN_POKOK_BULANAN = 100000
+
+function targetUnitsProses(unitParam) {
+    const u = String(unitParam || '').trim()
+    if (!u) return UNIT_PROSES_BULANAN
+    const found = UNIT_PROSES_BULANAN.filter((x) => x.kd_unit === u)
+    return found.length > 0 ? found : null
+}
+
+/**
+ * GET /api/koperasi/proses-bulanan?periode=&tahun=&unit=&simpanan=
+ * Preview proses koperasi bulanan untuk unit tanpa Proses Gaji
+ * (UD Bina Sarana Medika & PT Kalirejo Makmur).
+ */
+export const getPreviewProsesBulanan = async (req, res, next) => {
+    try {
+        const periode = toInt(req.query.periode)
+        const tahun = toInt(req.query.tahun)
+        if (!periode || periode < 1 || periode > 12) {
+            return error(res, 'Periode (bulan) tidak valid', 400)
+        }
+        if (!tahun || tahun < 2000 || tahun > 2100) {
+            return error(res, 'Tahun tidak valid', 400)
+        }
+
+        const targets = targetUnitsProses(req.query.unit)
+        if (!targets) {
+            return error(res, 'Unit tidak didukung untuk proses bulanan ini', 400)
+        }
+        const unitCodes = targets.map((t) => t.kd_unit)
+        const refs = targets.map((t) => t.ref)
+        const simpananDefault =
+            req.query.simpanan !== undefined && req.query.simpanan !== ''
+                ? Math.max(0, num(req.query.simpanan))
+                : DEFAULT_SIMPANAN_POKOK_BULANAN
+
+        const [rows] = await pool.query(
+            `SELECT a.kop_nik AS nik,
+                    COALESCE(NULLIF(k.kar_nama, ''), a.kop_nama) AS nama,
+                    k.kar_kd_unit AS kd_unit,
+                    COALESCE(u.nm_unit, '') AS unit,
+                    COALESCE(j.nm_jabat, '') AS jabatan,
+                    COALESCE(a.kop_saldo_simpanan, 0) AS saldo_simpanan,
+                    COALESCE(a.kop_saldo_hutang, 0) AS hutang,
+                    COALESCE(a.kop_cicilan_bulanan, 0) AS cicilan
+               FROM tkoperasi_anggota a
+               JOIN tkaryawan k ON k.kar_nik = a.kop_nik
+               LEFT JOIN tunit u ON u.kd_unit = k.kar_kd_unit
+               LEFT JOIN tjabatan j ON j.kd_jabat = k.kar_kd_jabat
+              WHERE a.kop_status = 1
+                AND k.kar_status_aktif = 1
+                AND k.kar_kd_unit IN (?)
+              ORDER BY u.nm_unit, nama`,
+            [unitCodes]
+        )
+
+        const [existingTrx] = await pool.query(
+            `SELECT kop_nik, kop_jenis, kop_jumlah
+               FROM tkoperasi_transaksi
+              WHERE kop_periode = ? AND kop_tahun = ?
+                AND kop_sumber = ? AND kop_ref IN (?)`,
+            [periode, tahun, SUMBER.PROSES, refs]
+        )
+
+        const existingMap = new Map()
+        for (const t of existingTrx) {
+            const nik = normalizeNik(t.kop_nik)
+            if (!existingMap.has(nik)) existingMap.set(nik, { simpanan: null, angsuran: null })
+            const cur = existingMap.get(nik)
+            if (t.kop_jenis === JENIS.SIMPANAN_POKOK) cur.simpanan = num(t.kop_jumlah)
+            if (t.kop_jenis === JENIS.ANGSURAN) cur.angsuran = num(t.kop_jumlah)
+        }
+
+        const data = rows.map((r) => {
+            const nik = normalizeNik(r.nik)
+            const prev = existingMap.get(nik)
+            const hutangEfektif = num(r.hutang) + (prev?.angsuran ?? 0)
+            const cicilan = num(r.cicilan)
+            const angsuranSaran = Math.min(Math.max(0, cicilan), Math.max(0, hutangEfektif))
+            return {
+                nik,
+                nama: r.nama,
+                kd_unit: String(r.kd_unit),
+                unit: r.unit,
+                jabatan: r.jabatan,
+                saldo_simpanan: num(r.saldo_simpanan),
+                hutang: hutangEfektif,
+                cicilan,
+                simpankoperasi: prev?.simpanan !== null && prev?.simpanan !== undefined ? prev.simpanan : simpananDefault,
+                angsuran: prev?.angsuran !== null && prev?.angsuran !== undefined ? prev.angsuran : angsuranSaran,
+            }
+        })
+
+        success(res, {
+            periode,
+            tahun,
+            sudahProses: existingTrx.length,
+            units: UNIT_PROSES_BULANAN,
+            rows: data,
+        })
+    } catch (err) {
+        next(err)
+    }
+}
+
+/**
+ * POST /api/koperasi/proses-bulanan
+ * Body: { periode, tahun, unit?, rows?: [{ nik, simpankoperasi, angsuran }] }
+ * Idempoten per (periode, tahun, unit): memproses ulang mengganti data lama.
+ */
+export const simpanProsesBulanan = async (req, res, next) => {
+    const conn = await pool.getConnection()
+    try {
+        const periode = toInt(req.body?.periode)
+        const tahun = toInt(req.body?.tahun)
+        if (!periode || periode < 1 || periode > 12) {
+            return error(res, 'Periode (bulan) tidak valid', 400)
+        }
+        if (!tahun || tahun < 2000 || tahun > 2100) {
+            return error(res, 'Tahun tidak valid', 400)
+        }
+
+        const targets = targetUnitsProses(req.body?.unit)
+        if (!targets) {
+            return error(res, 'Unit tidak didukung untuk proses bulanan ini', 400)
+        }
+        const unitCodes = targets.map((t) => t.kd_unit)
+        const targetByCode = new Map(targets.map((t) => [t.kd_unit, t]))
+
+        await conn.beginTransaction()
+
+        const [masterRows] = await conn.query(
+            `SELECT a.kop_nik AS nik,
+                    k.kar_kd_unit AS kd_unit,
+                    COALESCE(a.kop_saldo_hutang, 0) AS hutang,
+                    COALESCE(a.kop_cicilan_bulanan, 0) AS cicilan
+               FROM tkoperasi_anggota a
+               JOIN tkaryawan k ON k.kar_nik = a.kop_nik
+              WHERE a.kop_status = 1
+                AND k.kar_status_aktif = 1
+                AND k.kar_kd_unit IN (?)`,
+            [unitCodes]
+        )
+
+        const masterMap = new Map(masterRows.map((r) => [normalizeNik(r.nik), r]))
+        const payloadRows = Array.isArray(req.body?.rows) ? req.body.rows : null
+
+        const rowsByUnit = new Map(targets.map((t) => [t.kd_unit, []]))
+        if (payloadRows) {
+            for (const r of payloadRows) {
+                const nik = normalizeNik(r?.nik)
+                const master = masterMap.get(nik)
+                if (!master) continue
+                const kd = String(master.kd_unit)
+                if (!rowsByUnit.has(kd)) continue
+                rowsByUnit.get(kd).push({
+                    nik,
+                    simpankoperasi: Math.max(0, num(r?.simpankoperasi ?? r?.koperasi)),
+                    angsuran: Math.max(0, num(r?.angsuran)),
+                })
+            }
+        } else {
+            for (const r of masterRows) {
+                const kd = String(r.kd_unit)
+                rowsByUnit.get(kd)?.push({
+                    nik: normalizeNik(r.nik),
+                    simpankoperasi: DEFAULT_SIMPANAN_POKOK_BULANAN,
+                    angsuran: hitungPotonganAnggota(r),
+                })
+            }
+        }
+
+        let dihapus = 0
+        let dicatat = 0
+        let jumlahKaryawan = 0
+
+        for (const [kd, list] of rowsByUnit.entries()) {
+            const meta = targetByCode.get(kd)
+            if (!meta) continue
+            jumlahKaryawan += list.length
+            const hasil = await syncTransaksiPeriode(conn, {
+                periode,
+                tahun,
+                rows: list,
+                ref: meta.ref,
+                sumber: SUMBER.PROSES,
+                label: meta.nama,
+            })
+            dihapus += hasil.dihapus
+            dicatat += hasil.dicatat
+        }
+
+        await conn.commit()
+
+        success(
+            res,
+            { periode, tahun, jumlahKaryawan, dihapus, dicatat },
+            `Proses koperasi bulanan ${periode}/${tahun} selesai: ${dicatat} transaksi dicatat untuk ${jumlahKaryawan} anggota`
+        )
     } catch (err) {
         try { await conn.rollback() } catch { /* abaikan */ }
         next(err)

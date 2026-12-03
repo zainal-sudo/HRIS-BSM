@@ -57,6 +57,7 @@ const SUMBER_OPTIONS = [
   { value: "", label: "Semua Sumber" },
   { value: "MANUAL", label: "Manual" },
   { value: "GAJI", label: "Potong Gaji" },
+  { value: "PROSES", label: "Proses Bulanan" },
 ];
 
 const toast = useToast();
@@ -378,6 +379,123 @@ async function hapusTransaksi(t: Transaksi) {
   }
 }
 
+/* ---------------- Proses Koperasi Bulanan (Unit Non-Gaji) ---------------- */
+interface ProsesRow {
+  nik: string;
+  nama: string;
+  kd_unit: string;
+  unit: string;
+  jabatan: string;
+  saldo_simpanan: number;
+  hutang: number;
+  cicilan: number;
+  simpankoperasi: number;
+  angsuran: number;
+}
+
+const BULAN = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+const now = new Date();
+const bulanOptions = BULAN.map((label, i) => ({ label, value: i + 1 }));
+const tahunOptions = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
+
+const prosesOpen = ref(false);
+const prosesLoading = ref(false);
+const prosesSaving = ref(false);
+const prosesSudah = ref(0);
+const prosesRows = ref<ProsesRow[]>([]);
+const prosesFilter = reactive({
+  periode: now.getMonth() + 1,
+  tahun: now.getFullYear(),
+  unit: "",
+  simpananDefault: 100000,
+});
+
+const prosesTotal = computed(() => ({
+  simpanan: prosesRows.value.reduce((s, r) => s + num(r.simpankoperasi), 0),
+  hutang: prosesRows.value.reduce((s, r) => s + num(r.hutang), 0),
+  angsuran: prosesRows.value.reduce((s, r) => s + Math.min(num(r.angsuran), Math.max(0, num(r.hutang))), 0),
+}));
+
+async function muatPreviewProses() {
+  prosesLoading.value = true;
+  try {
+    const { data } = await api.get("/koperasi/proses-bulanan", {
+      params: {
+        periode: prosesFilter.periode,
+        tahun: prosesFilter.tahun,
+        unit: prosesFilter.unit,
+        simpanan: num(prosesFilter.simpananDefault),
+      },
+    });
+    const d = data.data || {};
+    prosesRows.value = (d.rows || []).map((r: any) => ({
+      ...r,
+      saldo_simpanan: num(r.saldo_simpanan),
+      hutang: num(r.hutang),
+      cicilan: num(r.cicilan),
+      simpankoperasi: num(r.simpankoperasi),
+      angsuran: num(r.angsuran),
+    }));
+    prosesSudah.value = num(d.sudahProses);
+  } catch (e) {
+    toast.error(getErrorMessage(e, "Gagal memuat preview proses koperasi bulanan"));
+  } finally {
+    prosesLoading.value = false;
+  }
+}
+
+function bukaProsesBulanan() {
+  prosesOpen.value = true;
+  void muatPreviewProses();
+}
+
+function terapkanSimpananSemua() {
+  const nominal = Math.max(0, num(prosesFilter.simpananDefault));
+  for (const r of prosesRows.value) {
+    r.simpankoperasi = nominal;
+  }
+  toast.info(`Simpanan pokok semua baris disetel ke ${fmt(nominal)}`);
+}
+
+async function simpanProsesBulanan() {
+  if (prosesRows.value.length === 0) {
+    toast.warning("Tidak ada anggota untuk diproses");
+    return;
+  }
+  if (
+    prosesSudah.value > 0 &&
+    !window.confirm(
+      `Periode ${prosesFilter.periode}/${prosesFilter.tahun} sudah memiliki ${prosesSudah.value} transaksi proses. Memproses ulang akan mengganti transaksi proses periode tersebut. Lanjutkan?`
+    )
+  ) {
+    return;
+  }
+  prosesSaving.value = true;
+  try {
+    const { data } = await api.post("/koperasi/proses-bulanan", {
+      periode: prosesFilter.periode,
+      tahun: prosesFilter.tahun,
+      unit: prosesFilter.unit,
+      rows: prosesRows.value.map((r) => ({
+        nik: r.nik,
+        simpankoperasi: Math.max(0, num(r.simpankoperasi)),
+        angsuran: Math.min(Math.max(0, num(r.angsuran)), Math.max(0, num(r.hutang))),
+      })),
+    });
+    toast.success(data.message || "Proses koperasi bulanan berhasil disimpan");
+    prosesOpen.value = false;
+    page.value = 1;
+    await Promise.all([muatData(), muatAnggota()]);
+  } catch (e) {
+    toast.error(getErrorMessage(e, "Gagal menyimpan proses koperasi bulanan"));
+  } finally {
+    prosesSaving.value = false;
+  }
+}
+
 onMounted(() => {
   void muatAnggota();
   void muatData();
@@ -436,6 +554,9 @@ onMounted(() => {
         </button>
       </div>
       <div class="toolbar-right">
+        <button class="btn" title="Proses bulanan UD Bina Sarana Medika & PT Kalirejo Makmur" @click="bukaProsesBulanan">
+          <MsIcon name="event_repeat" :size="15" /> Proses Bulanan
+        </button>
         <button class="btn primary" @click="bukaTambah">
           <MsIcon name="add_card" :size="15" /> Tambah Transaksi
         </button>
@@ -494,7 +615,10 @@ onMounted(() => {
               <td>{{ t.jenis_label }}</td>
               <td class="r" :class="{ 'txt-danger': num(t.jumlah) < 0 }">{{ fmt(t.jumlah) }}</td>
               <td>
-                <span class="src-badge" :class="t.sumber === 'GAJI' ? 'gaji' : 'manual'">
+                <span
+                  class="src-badge"
+                  :class="t.sumber === 'GAJI' ? 'gaji' : t.sumber === 'PROSES' ? 'proses' : 'manual'"
+                >
                   {{ t.sumber_label }}
                 </span>
               </td>
@@ -644,6 +768,120 @@ onMounted(() => {
           <v-spacer />
           <v-btn variant="text" rounded="false" @click="addOpen = false">Batal</v-btn>
           <v-btn color="primary" rounded="false" :loading="saving" @click="simpanTransaksi">Simpan</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Dialog proses bulanan unit non-gaji (UD Bina Sarana Medika & PT Kalirejo Makmur) -->
+    <v-dialog v-model="prosesOpen" max-width="960" persistent>
+      <v-card rounded="false">
+        <v-card-title class="text-body-1 font-weight-bold">
+          Proses Koperasi Bulanan — UD Bina Sarana Medika &amp; PT Kalirejo Makmur
+        </v-card-title>
+        <v-card-text>
+          <div class="proses-bar">
+            <div>
+              <label class="lbl">Bulan</label>
+              <select v-model.number="prosesFilter.periode" class="dialog-select" @change="muatPreviewProses">
+                <option v-for="b in bulanOptions" :key="b.value" :value="b.value">{{ b.label }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="lbl">Tahun</label>
+              <select v-model.number="prosesFilter.tahun" class="dialog-select" @change="muatPreviewProses">
+                <option v-for="t in tahunOptions" :key="t" :value="t">{{ t }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="lbl">Unit</label>
+              <select v-model="prosesFilter.unit" class="dialog-select" @change="muatPreviewProses">
+                <option value="">Semua (Bina Sarana Medika &amp; Kalirejo Makmur)</option>
+                <option value="8">UD Bina Sarana Medika</option>
+                <option value="7">PT Kalirejo Makmur</option>
+              </select>
+            </div>
+            <div>
+              <label class="lbl">Simpanan Pokok / Bln</label>
+              <div class="proses-simp">
+                <CurrencyInput v-model="prosesFilter.simpananDefault" live-format class="dialog-money" />
+                <button type="button" class="mini-apply" title="Terapkan ke semua baris" @click="terapkanSimpananSemua">
+                  Terapkan
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="prosesSudah > 0" class="proses-warn">
+            <MsIcon name="warning" :size="14" />
+            Periode <b>{{ prosesFilter.periode }}/{{ prosesFilter.tahun }}</b> sudah memiliki
+            <b>{{ prosesSudah }}</b> transaksi proses. Memproses ulang akan memperbarui transaksi periode tersebut tanpa menggandakan saldo.
+          </div>
+
+          <div class="proses-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="c" style="width: 38px">No</th>
+                  <th style="width: 105px">NIK</th>
+                  <th style="width: 170px">Nama</th>
+                  <th style="width: 175px">Unit</th>
+                  <th class="r" style="width: 120px">Simpanan Pokok</th>
+                  <th class="r" style="width: 110px">Sisa Hutang</th>
+                  <th class="r" style="width: 105px">Cicilan / Bln</th>
+                  <th class="r" style="width: 120px">Potong Angsuran</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="prosesLoading">
+                  <td colspan="8" class="row-empty">Memuat anggota unit...</td>
+                </tr>
+                <tr v-else-if="prosesRows.length === 0">
+                  <td colspan="8" class="row-empty">
+                    Tidak ada anggota koperasi aktif di unit yang dipilih.
+                  </td>
+                </tr>
+                <tr v-for="(r, idx) in prosesRows" :key="r.nik">
+                  <td class="c">{{ idx + 1 }}</td>
+                  <td>{{ r.nik }}</td>
+                  <td :title="r.nama">{{ r.nama }}</td>
+                  <td :title="r.unit">{{ r.unit }}</td>
+                  <td class="r editable-cell">
+                    <CurrencyInput v-model="r.simpankoperasi" live-format class="cell-money" />
+                  </td>
+                  <td class="r" :class="{ 'txt-danger': num(r.hutang) > 0 }">{{ fmt(r.hutang) }}</td>
+                  <td class="r">{{ fmt(r.cicilan) }}</td>
+                  <td class="r editable-cell">
+                    <CurrencyInput v-model="r.angsuran" live-format class="cell-money" />
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot v-if="prosesRows.length > 0">
+                <tr>
+                  <td colspan="4" class="r strong">TOTAL ({{ prosesRows.length }} anggota)</td>
+                  <td class="r strong">{{ fmt(prosesTotal.simpanan) }}</td>
+                  <td class="r strong">{{ fmt(prosesTotal.hutang) }}</td>
+                  <td></td>
+                  <td class="r strong">{{ fmt(prosesTotal.angsuran) }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </v-card-text>
+        <v-card-actions class="px-4 pb-4">
+          <v-btn variant="text" rounded="false" :disabled="prosesLoading" @click="muatPreviewProses">
+            Muat Ulang
+          </v-btn>
+          <v-spacer />
+          <v-btn variant="text" rounded="false" :disabled="prosesSaving" @click="prosesOpen = false">Batal</v-btn>
+          <v-btn
+            color="primary"
+            rounded="false"
+            :loading="prosesSaving"
+            :disabled="prosesLoading || prosesRows.length === 0"
+            @click="simpanProsesBulanan"
+          >
+            Proses &amp; Simpan
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -802,6 +1040,7 @@ th.sorted .th-sort { opacity: 1; }
 .row-empty { text-align: center; color: #8a94a3; padding: 24px !important; }
 .src-badge { padding: 1px 7px; font-size: 10px; font-weight: 800; border: 1px solid; }
 .src-badge.gaji { color: #1e7e34; border-color: #a7d7b3; background: #eaf7ee; }
+.src-badge.proses { color: #1d4ed8; border-color: #93c5fd; background: #eff6ff; }
 .src-badge.manual { color: #8a5a00; border-color: #e6c98a; background: #fdf6e6; }
 .mini-btn {
   display: inline-flex;
@@ -899,4 +1138,57 @@ th.sorted .th-sort { opacity: 1; }
   border-top: 1px dashed #bfd4ee;
   font-size: 11px;
 }
+.proses-bar {
+  display: grid;
+  grid-template-columns: 140px 100px 1fr 220px;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+@media (max-width: 760px) {
+  .proses-bar { grid-template-columns: 1fr 1fr; }
+}
+.proses-simp { display: flex; gap: 4px; }
+.mini-apply {
+  padding: 0 9px;
+  height: 34px;
+  border: 1px solid #3b5998;
+  background: #3b5998;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mini-apply:hover { background: #2c4472; }
+.proses-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border: 1px solid #f0c26a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 11.5px;
+}
+.proses-scroll {
+  max-height: 50vh;
+  overflow: auto;
+  border: 1px solid #d7dde5;
+}
+.editable-cell { padding: 2px 4px !important; }
+.cell-money {
+  width: 100%;
+  height: 25px;
+  padding: 0 5px;
+  border: 1px solid #c3ccd8;
+  background: #fff;
+  text-align: right;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-size: 11px;
+  color: #1b2d4a;
+  outline: none;
+}
+.cell-money:focus { border-color: #3b5998; }
 </style>

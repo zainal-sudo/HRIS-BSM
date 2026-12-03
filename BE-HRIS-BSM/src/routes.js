@@ -140,7 +140,9 @@ import {
     createTransaksi as createKoperasiTransaksi,
     deleteTransaksi as deleteKoperasiTransaksi,
     getPotongan as getKoperasiPotongan,
-    importExcel as importKoperasiExcel
+    importExcel as importKoperasiExcel,
+    getPreviewProsesBulanan as getKoperasiProsesBulanan,
+    simpanProsesBulanan as simpanKoperasiProsesBulanan
 } from './controllers/koperasiController.js'
 import {
     getBrowse as getBrowseUser,
@@ -384,6 +386,8 @@ router.get('/koperasi/transaksi', getKoperasiTransaksi)
 router.post('/koperasi/transaksi', createKoperasiTransaksi)
 router.delete('/koperasi/transaksi/:id', deleteKoperasiTransaksi)
 router.get('/koperasi/potongan', getKoperasiPotongan)
+router.get('/koperasi/proses-bulanan', getKoperasiProsesBulanan)
+router.post('/koperasi/proses-bulanan', simpanKoperasiProsesBulanan)
 router.post('/koperasi/import', upload.single('file'), importKoperasiExcel)
 
 export default router
