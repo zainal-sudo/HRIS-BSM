@@ -108,10 +108,19 @@ export const getAnggota = async (req, res, next) => {
         const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
 
         const [countRows] = await pool.query(
-            `SELECT COUNT(*) AS total ${FROM_ANGGOTA} ${whereSql}`,
+            `SELECT COUNT(*) AS total,
+                    COALESCE(SUM(a.kop_saldo_simpanan), 0) AS simpanan,
+                    COALESCE(SUM(a.kop_saldo_hutang), 0) AS hutang,
+                    COALESCE(SUM(a.kop_cicilan_bulanan), 0) AS cicilan
+             ${FROM_ANGGOTA} ${whereSql}`,
             params
         )
         const total = toInt(countRows[0]?.total)
+        const totals = {
+            simpanan: num(countRows[0]?.simpanan),
+            hutang: num(countRows[0]?.hutang),
+            cicilan: num(countRows[0]?.cicilan),
+        }
 
         const [rows] = await pool.query(
             `SELECT ${SELECT_ANGGOTA} ${FROM_ANGGOTA} ${whereSql}
@@ -126,6 +135,7 @@ export const getAnggota = async (req, res, next) => {
             page,
             limit,
             totalPages: Math.max(1, Math.ceil(total / limit)),
+            totals,
         }, `${total} anggota koperasi`)
     } catch (err) {
         next(err)

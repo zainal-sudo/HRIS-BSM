@@ -63,6 +63,7 @@ const page = ref(1);
 const limit = 25;
 const total = ref(0);
 const totalPages = ref(1);
+const totals = ref({ simpanan: 0, hutang: 0, cicilan: 0 });
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -105,6 +106,17 @@ async function muatData() {
     rows.value = d.rows || [];
     total.value = num(d.total);
     totalPages.value = num(d.totalPages) || 1;
+    totals.value = d.totals
+      ? {
+          simpanan: num(d.totals.simpanan),
+          hutang: num(d.totals.hutang),
+          cicilan: num(d.totals.cicilan),
+        }
+      : {
+          simpanan: rows.value.reduce((s, r) => s + num(r.simpanan), 0),
+          hutang: rows.value.reduce((s, r) => s + num(r.hutang), 0),
+          cicilan: rows.value.reduce((s, r) => s + num(r.cicilan), 0),
+        };
   } catch (e) {
     toast.error(getErrorMessage(e, "Gagal memuat anggota koperasi"));
   } finally {
@@ -401,10 +413,10 @@ onMounted(() => {
           </tbody>
           <tfoot v-if="rows.length > 0">
             <tr>
-              <td colspan="5" class="r strong">TOTAL HALAMAN INI</td>
-              <td class="r strong">{{ fmt(rows.reduce((s, r) => s + num(r.simpanan), 0)) }}</td>
-              <td class="r strong">{{ fmt(rows.reduce((s, r) => s + num(r.hutang), 0)) }}</td>
-              <td class="r strong">{{ fmt(rows.reduce((s, r) => s + num(r.cicilan), 0)) }}</td>
+              <td colspan="5" class="r strong">TOTAL SEMUA</td>
+              <td class="r strong">{{ fmt(totals.simpanan) }}</td>
+              <td class="r strong">{{ fmt(totals.hutang) }}</td>
+              <td class="r strong">{{ fmt(totals.cicilan) }}</td>
               <td colspan="2"></td>
             </tr>
           </tfoot>
