@@ -8,7 +8,7 @@ declare module "*.vue" {
 
 interface ImportMetaEnv {
   readonly VITE_API_URL: string;
-  /** Base URL direktori bukti/foto. Default: http://103.103.22.7/cutikaryawan/bukti */
+  /** Base URL direktori bukti/foto. Default: http://143.198.92.32:81/cutikaryawan/bukti */
   readonly VITE_FOTO_BASE_URL?: string;
 }
 

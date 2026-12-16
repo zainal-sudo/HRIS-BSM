@@ -13,7 +13,7 @@ import { api } from "@/api/axios";
 
 const FOTO_BASE = (
   (import.meta.env.VITE_FOTO_BASE_URL as string | undefined) ||
-  "http://103.103.22.7/cutikaryawan/bukti"
+  "http://143.198.92.32:81/cutikaryawan/bukti"
 ).replace(/\/+$/, "");
 
 /**
@@ -23,7 +23,7 @@ const FOTO_BASE = (
 export function fotoUrl(filename?: string | null): string {
   const name = (filename || "").trim();
   if (!name) return "";
-  if (/^https?:\/\//i.test(name)) return name;
+  if (/^https?:\/\//i.test(name) || name.startsWith("/")) return name;
   return `${FOTO_BASE}/${encodeURIComponent(name)}`;
 }
 

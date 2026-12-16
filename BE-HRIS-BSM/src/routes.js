@@ -1,7 +1,8 @@
 import express, { Router } from 'express'
 import { verifyToken } from './middleware/auth.js'
-import FormData from 'form-data'
-import fetch from 'node-fetch'
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
 // Controllers
 import { login, logout, refresh } from './controllers/authController.js'
 import { getAllKaryawan, getKaryawanById, createKaryawan, updateKaryawan, deleteKaryawan, getFormOptions, getAllUnit, getAllJabatan, getAllDepartemen, generateNik, syncKaryawanTarget } from './controllers/karyawanController.js'
@@ -159,9 +160,12 @@ const upload = multer({ storage: multer.memoryStorage() })
 
 const router = Router()
 
+const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'uploads')
+
 // ==================== PUBLIC ====================
 router.post('/auth/login', login)
 router.post('/auth/refresh', refresh)
+router.use('/uploads', express.static(uploadsDir))
 
 // ==================== PROTECTED ====================
 router.use(verifyToken)
@@ -265,48 +269,24 @@ router.put('/izin/:id', updateIzin)
 router.delete('/izin/:id', deleteIzin)
 router.post('/izin/batch', createIzinBatch)
 
-// 🔥 PROXY UPLOAD (ganti route /izin/upload)
+// Upload bukti izin disimpan lokal di backend (server bukti legacy sudah mati).
 router.post('/izin/upload', upload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
-            return res.status(400).json({ success: false, message: 'File tidak ditemukan' })
+            return res.status(400).json({ status: 'error', message: 'File tidak ditemukan' })
         }
 
-        const formData = new FormData()
-        formData.append('file', req.file.buffer, {
-            filename: req.file.originalname,
-            contentType: req.file.mimetype
-        })
-        formData.append('prefix', req.body.prefix || 'IZ')
+        const prefix = String(req.body.prefix || 'IZ').replace(/[^A-Za-z0-9_-]/g, '') || 'IZ'
+        const ext = path.extname(req.file.originalname || '').toLowerCase().slice(0, 10)
+        const filename = `${prefix}${Date.now()}${ext}`
 
-        // Server bukti legacy bisa hang (tidak pernah membalas) sehingga tanpa
-        // batas waktu request ikut menggantung sampai timeout browser (30 dtk).
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 20000)
-        try {
-            const response = await fetch('http://143.198.92.32:81/cutikaryawan/upload.php', {
-                method: 'POST',
-                body: formData,
-                signal: controller.signal
-            })
+        await fs.promises.mkdir(uploadsDir, { recursive: true })
+        await fs.promises.writeFile(path.join(uploadsDir, filename), req.file.buffer)
 
-            const result = await response.json()
-            res.json(result)
-        } catch (err) {
-            if (err?.name === 'AbortError') {
-                return res.status(504).json({
-                    status: 'error',
-                    message: 'Server bukti tidak merespons (timeout). Coba lagi atau hapus foto.'
-                })
-            }
-            throw err
-        } finally {
-            clearTimeout(timer)
-        }
-
+        res.json({ status: 'success', filename: `/api/uploads/${filename}` })
     } catch (err) {
-        console.error('❌ Proxy upload error:', err)
-        res.status(500).json({ success: false, message: 'Gagal upload melalui proxy' })
+        console.error('❌ Upload izin error:', err)
+        res.status(500).json({ status: 'error', message: 'Gagal upload file' })
     }
 })
 
