@@ -47,6 +47,8 @@ const props = withDefaults(
     exportable?: boolean;
     /** Nama file export tanpa ekstensi. Default dari judul modul + periode. */
     exportFileName?: string;
+    /** Filter awal per kolom */
+    initialFilterSets?: Record<string, string[]>;
   }>(),
   {
     moduleSubtitle: "",
@@ -59,6 +61,7 @@ const props = withDefaults(
     printable: false,
     perPage: 25,
     exportable: true,
+    initialFilterSets: () => ({}),
   }
 );
 
@@ -85,7 +88,7 @@ const lastPage = ref(1);
 // ── Sort & filter per kolom (server-side, popup checklist di header) ──
 const sortBy = ref<string | null>(null);
 const sortDir = ref<"asc" | "desc" | null>(null);
-const filterSets = reactive<Record<string, string[]>>({});
+const filterSets = reactive<Record<string, string[]>>({ ...props.initialFilterSets });
 const openFilterKey = ref<string | null>(null);
 
 const hasActiveFilters = computed(() =>

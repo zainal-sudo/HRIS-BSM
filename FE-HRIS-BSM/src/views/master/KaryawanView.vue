@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import { reactive } from "vue";
 import BaseBrowse from "@/components/BaseBrowse.vue";
+
+const initialFilters = reactive({
+  Status: ["Aktif"]
+});
 </script>
 
 <template>
@@ -7,6 +12,7 @@ import BaseBrowse from "@/components/BaseBrowse.vue";
     module-title="Data Karyawan"
     module-subtitle="Master data karyawan"
     endpoint="/karyawan"
+    :initial-filter-sets="initialFilters"
     :columns="[
       { key: 'NIK', label: 'NIK' },
       { key: 'NIK_KTP', label: 'NIK KTP' },
