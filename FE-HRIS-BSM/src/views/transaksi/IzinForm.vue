@@ -305,6 +305,7 @@ onMounted(() => {
                     <KaryawanLookup
                       :model-value="form.kar_nik"
                       :display-name="form.kar_nama || (form.kar_nik || '')"
+                      @update:model-value="form.kar_nik = $event"
                       @update:display-name="form.kar_nama = $event"
                       @select="onKaryawanSelect"
                     />
@@ -356,6 +357,7 @@ onMounted(() => {
                     <KaryawanLookup
                       :model-value="form.kar_nik"
                       :display-name="form.kar_nama || (form.kar_nik || '')"
+                      @update:model-value="form.kar_nik = $event"
                       @update:display-name="form.kar_nama = $event"
                       @select="onKaryawanSelect"
                     />
