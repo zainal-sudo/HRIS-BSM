@@ -71,7 +71,7 @@ export const getAllKaryawan = async (req, res, next) => {
 
         // Search
         if (search) {
-            whereClause += ` AND (a.kar_nama COLLATE utf8mb4_general_ci LIKE ? OR a.kar_nik COLLATE utf8mb4_general_ci LIKE ? OR d.nm_dept COLLATE utf8mb4_general_ci LIKE ? OR c.nm_jabat COLLATE utf8mb4_general_ci LIKE ?)`
+            whereClause += ` AND (CONVERT(a.kar_nama USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ? OR CONVERT(a.kar_nik USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ? OR CONVERT(d.nm_dept USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ? OR CONVERT(c.nm_jabat USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ?)`
             params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`)
         }
 
@@ -245,7 +245,7 @@ export const generateNik = async (req, res, next) => {
         const prefix = `${kdUnitPadded}${bulan}${tahun}`
 
         const [rows] = await pool.query(
-            'SELECT kar_nik FROM tkaryawan WHERE kar_nik COLLATE utf8mb4_general_ci LIKE ? ORDER BY kar_nik DESC LIMIT 1',
+            'SELECT kar_nik FROM tkaryawan WHERE CONVERT(kar_nik USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ? ORDER BY kar_nik DESC LIMIT 1',
             [`${prefix}%`]
         )
 

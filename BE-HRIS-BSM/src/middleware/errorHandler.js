@@ -1,6 +1,16 @@
 export const errorHandler = (err, req, res, next) => {
     console.error('❌ ERROR:', err.message)
 
+    // Bantu diagnosis error collation: catat SQL yang gagal (log server saja).
+    if (
+        err.code === 'ER_CANT_AGGREGATE_2COLLATIONS' ||
+        err.code === 'ER_CANT_AGGREGATE_3COLLATIONS' ||
+        err.code === 'ER_CANT_AGGREGATE_NCOLLATIONS' ||
+        err.code === 'ER_COLLATION_CHARSET_MISMATCH'
+    ) {
+        console.error('   SQL:', err.sql)
+    }
+
     // MySQL Error
     if (err.code === 'ER_DUP_ENTRY') {
         // Sertakan detail entry agar ketahuan kolom mana yang duplikat

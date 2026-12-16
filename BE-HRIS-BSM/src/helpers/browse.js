@@ -78,7 +78,9 @@ export function applyColumnFilters(whereClause, params, query, allowedMap, excep
         if (raw === undefined || raw === null) continue
         const v = String(raw).trim()
         if (!v) continue
-        clause += ` AND ${col} COLLATE utf8mb4_general_ci LIKE ?`
+        // CONVERT dulu agar aman untuk kolom lama ber-charset latin1, lalu
+        // paksa collation yang sama dengan kolom utf8mb4 (hindari illegal mix).
+        clause += ` AND CONVERT(${col} USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ?`
         out.push(`%${v}%`)
     }
     return { clause, params: out }
