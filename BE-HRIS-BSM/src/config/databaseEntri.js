@@ -20,6 +20,7 @@ const poolEntri = mysql.createPool({
     // (reverse-DNS lookup), jadi timeout harus di atas itu.
     connectTimeout: 30000,
     multipleStatements: false,
+    charset: 'utf8mb4_general_ci',
 })
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -38,6 +39,12 @@ async function withRetry(fn, retries = 3) {
     }
     throw lastErr
 }
+
+poolEntri.on('connection', (conn) => {
+    conn.query("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci", (err) => {
+        if (err) console.error('❌ Gagal set collation koneksi Entri:', err.message)
+    })
+})
 
 /** Sama seperti pool.query tapi dengan retry */
 poolEntri.queryWithRetry = (sql, params) =>

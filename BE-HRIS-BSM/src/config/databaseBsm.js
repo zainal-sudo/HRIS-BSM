@@ -22,6 +22,7 @@ const poolBsm = mysql.createPool({
     // selalu kena ETIMEDOUT walaupun TCP connect sudah sukses.
     connectTimeout: 30000,
     multipleStatements: false,
+    charset: 'utf8mb4_general_ci',
 })
 
 /**
@@ -47,6 +48,12 @@ async function withRetry(fn, retries = 3) {
     }
     throw lastErr
 }
+
+poolBsm.on('connection', (conn) => {
+    conn.query("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci", (err) => {
+        if (err) console.error('❌ Gagal set collation koneksi BSM:', err.message)
+    })
+})
 
 /** Sama seperti pool.query tapi dengan retry */
 poolBsm.queryWithRetry = (sql, params) =>
