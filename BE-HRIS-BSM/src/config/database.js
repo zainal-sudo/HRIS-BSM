@@ -15,6 +15,10 @@ const pool = mysql.createPool({
     enableKeepAlive: true,       // Jaga koneksi tetap hidup
     keepAliveInitialDelay: 0,
     connectTimeout: 10000,       // Timeout 10 detik
+    // Samakan collation koneksi dengan kolom legacy (utf8mb4_general_ci).
+    // MariaDB 11.4+ memakai default utf8mb4_uca1400_ai_ci untuk literal/parameter,
+    // sehingga LIKE/WHERE dengan kolom lama error "Illegal mix of collations".
+    charset: 'utf8mb4_general_ci',
 })
 
 // 🔥 Test koneksi saat startup

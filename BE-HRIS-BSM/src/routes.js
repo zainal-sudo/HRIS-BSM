@@ -279,13 +279,30 @@ router.post('/izin/upload', upload.single('file'), async (req, res) => {
         })
         formData.append('prefix', req.body.prefix || 'IZ')
 
-        const response = await fetch('http://103.103.22.7/cutikaryawan/upload.php', {
-            method: 'POST',
-            body: formData
-        })
+        // Server bukti legacy bisa hang (tidak pernah membalas) sehingga tanpa
+        // batas waktu request ikut menggantung sampai timeout browser (30 dtk).
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 20000)
+        try {
+            const response = await fetch('http://103.103.22.7/cutikaryawan/upload.php', {
+                method: 'POST',
+                body: formData,
+                signal: controller.signal
+            })
 
-        const result = await response.json()
-        res.json(result)
+            const result = await response.json()
+            res.json(result)
+        } catch (err) {
+            if (err?.name === 'AbortError') {
+                return res.status(504).json({
+                    status: 'error',
+                    message: 'Server bukti tidak merespons (timeout). Coba lagi atau hapus foto.'
+                })
+            }
+            throw err
+        } finally {
+            clearTimeout(timer)
+        }
 
     } catch (err) {
         console.error('❌ Proxy upload error:', err)

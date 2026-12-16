@@ -67,9 +67,20 @@ export async function uploadFotoBukti(
   fd.append("file", file);
   fd.append("prefix", opts.prefix);
 
-  const { data } = await api.post(opts.endpoint, fd, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
+  let data: any;
+  try {
+    const res = await api.post(opts.endpoint, fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    data = res.data;
+  } catch (e: any) {
+    if (e?.code === "ECONNABORTED") {
+      throw new Error(
+        "Upload foto melebihi batas waktu. Server bukti tidak merespons — coba lagi atau hapus foto."
+      );
+    }
+    throw e;
+  }
 
   if (data?.status !== "success" || !data?.filename) {
     throw new Error(data?.message || "Upload foto gagal");
