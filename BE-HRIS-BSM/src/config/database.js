@@ -21,6 +21,17 @@ const pool = mysql.createPool({
     charset: 'utf8mb4_general_ci',
 })
 
+// 🔥 Pastikan collation sesi sama dengan kolom legacy. Opsi `charset` di atas
+// sudah meminta utf8mb4_general_ci saat handshake, tetapi MariaDB 11.4+ bisa
+// tetap memakai utf8mb4_uca1400_ai_ci (character_set_collations). SET NAMES
+// eksplisit di tiap koneksi baru menjamin parameter/prepared statement tidak
+// lagi bentrok dengan kolom lama.
+pool.on('connection', (conn) => {
+    conn.query("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci", (err) => {
+        if (err) console.error('❌ Gagal set collation koneksi:', err.message)
+    })
+})
+
 // 🔥 Test koneksi saat startup
 pool.getConnection()
     .then(conn => {

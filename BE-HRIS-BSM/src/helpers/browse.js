@@ -78,7 +78,7 @@ export function applyColumnFilters(whereClause, params, query, allowedMap, excep
         if (raw === undefined || raw === null) continue
         const v = String(raw).trim()
         if (!v) continue
-        clause += ` AND ${col} LIKE ?`
+        clause += ` AND ${col} COLLATE utf8mb4_general_ci LIKE ?`
         out.push(`%${v}%`)
     }
     return { clause, params: out }
