@@ -13,6 +13,17 @@ const initialFilters = reactive({
     module-subtitle="Master data karyawan"
     endpoint="/karyawan"
     :initial-filter-sets="initialFilters"
+    :toolbar-filters="[
+      {
+        key: 'Status',
+        label: 'Status',
+        options: [
+          { label: 'Semua', value: '' },
+          { label: 'Aktif', value: 'Aktif' },
+          { label: 'Tidak Aktif', value: 'Tidak Aktif' }
+        ]
+      }
+    ]"
     :columns="[
       { key: 'NIK', label: 'NIK' },
       { key: 'NIK_KTP', label: 'NIK KTP' },

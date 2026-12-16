@@ -49,6 +49,12 @@ const props = withDefaults(
     exportFileName?: string;
     /** Filter awal per kolom */
     initialFilterSets?: Record<string, string[]>;
+    /** Opsi tambahan dropdown filter di toolbar (label, key, options) */
+    toolbarFilters?: Array<{
+      key: string;
+      label: string;
+      options: Array<{ label: string; value: string }>;
+    }>;
   }>(),
   {
     moduleSubtitle: "",
@@ -62,6 +68,7 @@ const props = withDefaults(
     perPage: 25,
     exportable: true,
     initialFilterSets: () => ({}),
+    toolbarFilters: () => [],
   }
 );
 
@@ -433,6 +440,18 @@ onMounted(() => {
           <input v-model="startDate" type="date" @change="refresh" />
           <label>Sampai</label>
           <input v-model="endDate" type="date" @change="refresh" />
+        </div>
+
+        <div v-for="tf in toolbarFilters" :key="tf.key" class="toolbar-filter-group">
+          <label>{{ tf.label }}</label>
+          <select
+            v-model="filterSets[tf.key]"
+            @change="page = 1; fetchData()"
+          >
+            <option v-for="opt in tf.options" :key="opt.value" :value="opt.value ? [opt.value] : []">
+              {{ opt.label }}
+            </option>
+          </select>
         </div>
 
         <div class="search-box">
