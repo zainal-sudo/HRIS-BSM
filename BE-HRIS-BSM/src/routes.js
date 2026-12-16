@@ -284,7 +284,7 @@ router.post('/izin/upload', upload.single('file'), async (req, res) => {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 20000)
         try {
-            const response = await fetch('http://143.198.92.32:81/upload.php', {
+            const response = await fetch('http://143.198.92.32:81/cutikaryawan/upload.php', {
                 method: 'POST',
                 body: formData,
                 signal: controller.signal
