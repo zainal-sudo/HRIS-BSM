@@ -75,7 +75,7 @@ export const getSummary = async (req, res, next) => {
             `SELECT COUNT(*) AS total FROM tkaryawan 
        WHERE kar_tglakhir_kontrak IS NOT NULL 
         AND kar_tglakhir_kontrak <= DATE_ADD(CURDATE(), INTERVAL 60 DAY)
-         AND kar_status_aktif = 1 and kar_status_karyawan like '%kontrak%'
+         AND kar_status_aktif = 1 AND CONVERT(kar_status_karyawan USING utf8mb4) COLLATE utf8mb4_general_ci LIKE '%kontrak%'
          AND ${kf.sql}`,
             kf.params
         )
@@ -171,7 +171,7 @@ export const getKontrakBerakhirPerBulan = async (req, res, next) => {
        WHERE kar_tglakhir_kontrak IS NOT NULL
          AND kar_tglakhir_kontrak >= CURDATE()
          AND kar_tglakhir_kontrak <= DATE_ADD(CURDATE(), INTERVAL 6 MONTH)
-         AND kar_status_aktif = 1 and kar_status_karyawan like '%kontrak%'
+         AND kar_status_aktif = 1 AND CONVERT(kar_status_karyawan USING utf8mb4) COLLATE utf8mb4_general_ci LIKE '%kontrak%'
          AND ${kf.sql}
        GROUP BY YEAR(kar_tglakhir_kontrak), MONTH(kar_tglakhir_kontrak)
        ORDER BY tahun, bulan`,

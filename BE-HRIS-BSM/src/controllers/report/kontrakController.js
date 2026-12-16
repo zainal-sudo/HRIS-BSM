@@ -9,7 +9,7 @@ export const getReportKontrak = async (req, res, next) => {
     try {
         let whereClause = ` WHERE kar_tglakhir_kontrak IS NOT NULL 
                         AND kar_tglakhir_kontrak <= DATE_ADD(CURDATE(), INTERVAL 60 DAY)
-                        AND kar_status_aktif = 1 and kar_status_karyawan like '%kontrak%' `
+                        AND kar_status_aktif = 1 AND CONVERT(kar_status_karyawan USING utf8mb4) COLLATE utf8mb4_general_ci LIKE '%kontrak%' `
         const params = []
 
         // Filter unit (non-pusat)

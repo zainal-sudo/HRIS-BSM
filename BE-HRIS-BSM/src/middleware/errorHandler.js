@@ -1,14 +1,20 @@
 export const errorHandler = (err, req, res, next) => {
     console.error('❌ ERROR:', err.message)
 
-    // Bantu diagnosis error collation: catat SQL yang gagal (log server saja).
+    // Bantu diagnosis error collation: catat SQL yang gagal, dan (sementara)
+    // sertakan potongan SQL di pesan agar ketahuan query mana penyebabnya.
     if (
         err.code === 'ER_CANT_AGGREGATE_2COLLATIONS' ||
         err.code === 'ER_CANT_AGGREGATE_3COLLATIONS' ||
         err.code === 'ER_CANT_AGGREGATE_NCOLLATIONS' ||
         err.code === 'ER_COLLATION_CHARSET_MISMATCH'
     ) {
-        console.error('   SQL:', err.sql)
+        const sql = String(err.sql || '').replace(/\s+/g, ' ').trim()
+        console.error('   SQL:', sql)
+        return res.status(500).json({
+            success: false,
+            message: `${err.message} || SQL: ${sql.slice(0, 600)}`,
+        })
     }
 
     // MySQL Error
