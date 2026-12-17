@@ -57,17 +57,9 @@ export const getAllKaryawan = async (req, res, next) => {
         const search = req.query.search || ''
         const offset = (page - 1) * perPage
 
-        let whereClause = ''
+        // 🔥 Semua user (termasuk HRD/non-pusat) kini dapat melihat all unit di browse karyawan
+        let whereClause = ' WHERE 1=1'
         const params = []
-
-        // 🔥 Filter unit (sama seperti Delphi: WHERE kar_kd_unit LIKE '...')
-        if (req.user.user.toLowerCase() !== 'pusat') {
-            whereClause = ' WHERE a.kar_kd_unit = ?'
-            params.push(req.user.kd_unit)
-        } else {
-            // Pusat lihat semua
-            whereClause = ' WHERE 1=1'
-        }
 
         // Search
         if (search) {
@@ -480,15 +472,8 @@ export const getFormOptions = async (req, res, next) => {
  */
 export const getAllUnit = async (req, res, next) => {
     try {
-        let query = 'SELECT kd_unit, nm_unit FROM tunit ORDER BY nm_unit'
-        const params = []
-
-        if (req.user.user.toLowerCase() !== 'pusat') {
-            query = 'SELECT kd_unit, nm_unit FROM tunit WHERE kd_unit = ? ORDER BY nm_unit'
-            params.push(req.user.kd_unit)
-        }
-
-        const [rows] = await pool.query(query, params)
+        const query = 'SELECT kd_unit, nm_unit FROM tunit ORDER BY nm_unit'
+        const [rows] = await pool.query(query)
         success(res, rows)
     } catch (err) {
         next(err)
