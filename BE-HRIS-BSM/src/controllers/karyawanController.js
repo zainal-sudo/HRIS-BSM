@@ -460,17 +460,9 @@ export const deleteKaryawan = async (req, res, next) => {
  */
 export const getFormOptions = async (req, res, next) => {
     try {
-        let unitWhere = ''
-        const unitParams = []
-
-        if (req.user.user.toLowerCase() !== 'pusat') {
-            unitWhere = ' WHERE kd_unit = ?'
-            unitParams.push(req.user.kd_unit)
-        }
-
         const [jabatan] = await pool.query('SELECT kd_jabat AS kode, nm_jabat AS nama FROM tjabatan ORDER BY nm_jabat')
         const [departemen] = await pool.query('SELECT kd_dept AS kode, nm_dept AS nama FROM tdept ORDER BY nm_dept')
-        const [unit] = await pool.query(`SELECT kd_unit AS kode, nm_unit AS nama FROM tunit${unitWhere} ORDER BY nm_unit`, unitParams)
+        const [unit] = await pool.query('SELECT kd_unit AS kode, nm_unit AS nama FROM tunit ORDER BY nm_unit')
 
         success(res, {
             jabatan,
