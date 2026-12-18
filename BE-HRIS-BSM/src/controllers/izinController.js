@@ -219,8 +219,12 @@ export const getDetailKaryawan = async (req, res, next) => {
             satuTahunLalu.setFullYear(satuTahunLalu.getFullYear() - 1)
             if (tglMasuk <= satuTahunLalu) {
                 // ≥ 1 tahun: hitung sisa cuti kueri
+                // (12 hari - hari potong cuti dari tharilibur - cuti tahunan terpakai)
                 const [cutiRows] = await pool.query(
-                    `SELECT 12 - COUNT(*) AS sisa FROM tijin WHERE kar_nik = ? AND alasan = 'Cuti Tahunan' AND YEAR(tanggal) = YEAR(CURDATE())`,
+                    `SELECT 12
+                        - COALESCE((SELECT COUNT(*) FROM tharilibur WHERE hl_ispotongcuti = 1 AND YEAR(hl_tanggal) = YEAR(CURDATE())), 0)
+                        - COALESCE((SELECT COUNT(*) FROM tijin WHERE kar_nik = ? AND alasan = 'Cuti Tahunan' AND YEAR(tanggal) = YEAR(CURDATE())), 0)
+                        AS sisa`,
                     [nik]
                 )
                 sisaCuti = cutiRows[0].sisa
