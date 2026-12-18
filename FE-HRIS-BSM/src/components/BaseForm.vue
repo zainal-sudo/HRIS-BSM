@@ -13,6 +13,7 @@ const props = withDefaults(
     icon?: string;
     crumbs?: { label: string; path?: string }[];
     saveFn?: () => Promise<string>;
+    resetFn?: () => void | Promise<void>;
     hint?: string;
     returnPath?: string;
     saveLabel?: string;
@@ -22,6 +23,7 @@ const props = withDefaults(
     icon: "edit_note",
     crumbs: () => [],
     saveFn: undefined,
+    resetFn: undefined,
     hint: "",
     returnPath: "",
     saveLabel: "Simpan",
@@ -48,6 +50,15 @@ async function doSave() {
   } finally {
     saving.value = false;
   }
+}
+
+async function doReset() {
+  if (props.resetFn) await props.resetFn();
+  showSuccess.value = false;
+}
+
+async function stayOnPage() {
+  await doReset();
 }
 
 function closeTab() {
@@ -110,7 +121,7 @@ function goCrumb(path?: string) {
         </slot>
       </div>
       <div class="footer-actions">
-        <button class="form-btn ghost" @click="showSuccess = false">Reset</button>
+        <button class="form-btn ghost" @click="doReset">Reset</button>
         <button class="form-btn primary" :disabled="saving" @click="doSave">
           <MsIcon v-if="saving" name="progress_activity" :size="15" />
           <MsIcon v-else name="save" :size="15" />
@@ -131,7 +142,7 @@ function goCrumb(path?: string) {
         <v-card-text class="text-body-2 pb-1">{{ successMsg }}</v-card-text>
         <v-card-actions class="pa-4 pt-2">
           <v-spacer />
-          <v-btn variant="text" color="grey-darken-2" @click="showSuccess = false">Tetap di Halaman</v-btn>
+          <v-btn variant="text" color="grey-darken-2" @click="stayOnPage">Tetap di Halaman</v-btn>
           <v-btn color="primary" variant="flat" @click="closeTab">Tutup</v-btn>
         </v-card-actions>
       </v-card>

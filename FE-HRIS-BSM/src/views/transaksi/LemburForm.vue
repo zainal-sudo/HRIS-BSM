@@ -84,7 +84,9 @@ function onJamChange() {
 async function fetchMaxKode() {
   if (inputMode.value === "batch") return;
   try {
-    const { data } = await api.get("/lembur/max-kode");
+    const { data } = await api.get("/lembur/max-kode", {
+      params: { tanggal: form.tanggal },
+    });
     form.lem_nomor = data.data.kode;
   } catch (e) {
     toast.error(getErrorMessage(e, "Gagal generate nomor"));
@@ -239,6 +241,32 @@ async function loadEdit() {
   }
 }
 
+async function resetForm() {
+  form.lem_nomor = "";
+  form.tanggal = todaySql();
+  form.kar_nik = null;
+  form.kar_nama = "";
+  form.nm_dept = "";
+  form.nm_jabat = "";
+  form.jamMulai = "";
+  form.jamAkhir = "";
+  form.keterangan = "";
+  form.lem_durasi = "00:00";
+  form.lem_poin = "";
+  form.lem_foto = null;
+  karyawanInfo.value = { absensi: {} };
+  selectedFile.value = null;
+  localPreview.value = null;
+  remotePreview.value = null;
+  fotoBroken.value = false;
+  batchRows.value = [];
+  if (isEdit.value) {
+    await loadEdit();
+  } else {
+    await fetchMaxKode();
+  }
+}
+
 async function save(): Promise<string> {
   if (!isValid.value) {
     throw new Error("Lengkapi NIK, tanggal, dan jam mulai/akhir");
@@ -284,6 +312,10 @@ async function save(): Promise<string> {
   return data.message || "Data lembur berhasil disimpan.";
 }
 
+watch(inputMode, (mode) => {
+  if (mode === "single" && !isEdit.value) fetchMaxKode();
+});
+
 onMounted(() => {
   fetchMaxKode();
   loadEdit();
@@ -300,6 +332,7 @@ onMounted(() => {
       { label: isEdit ? 'Edit' : 'Tambah' },
     ]"
     :save-fn="save"
+    :reset-fn="resetForm"
     return-path="/transaksi/lembur"
     hint="Lengkapi NIK, tanggal, jam mulai dan jam akhir"
   >

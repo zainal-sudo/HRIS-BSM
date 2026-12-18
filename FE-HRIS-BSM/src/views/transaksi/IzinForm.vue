@@ -218,6 +218,30 @@ async function loadEdit() {
   }
 }
 
+async function resetForm() {
+  form.ij_nomor = "";
+  form.tanggal = todaySql();
+  form.kar_nik = null;
+  form.kar_nama = "";
+  form.nm_dept = "";
+  form.nm_jabat = "";
+  form.alasan = null;
+  form.keterangan = "";
+  form.ij_foto = null;
+  karyawanInfo.value = { sisa_cuti: 0, absensi: {} };
+  selectedFile.value = null;
+  localPreview.value = null;
+  remotePreview.value = null;
+  fotoBroken.value = false;
+  batchTanggal.value = "";
+  tanggalList.value = [];
+  if (isEdit.value) {
+    await loadEdit();
+  } else {
+    await fetchMaxKode(form.tanggal);
+  }
+}
+
 async function save(): Promise<string> {
   if (!isValid.value) {
     throw new Error("Lengkapi NIK, tanggal, dan alasan");
@@ -254,9 +278,14 @@ async function save(): Promise<string> {
   return data.message || "Data izin berhasil disimpan.";
 }
 
+watch(inputMode, (mode) => {
+  if (mode === "single" && !isEdit.value) fetchMaxKode(form.tanggal);
+});
+
 onMounted(() => {
   loadAlasan();
   loadEdit();
+  if (!isEdit.value) fetchMaxKode(form.tanggal);
 });
 </script>
 
@@ -270,6 +299,7 @@ onMounted(() => {
       { label: isEdit ? 'Edit' : 'Tambah' },
     ]"
     :save-fn="save"
+    :reset-fn="resetForm"
     return-path="/transaksi/izin"
     hint="Lengkapi NIK, tanggal, dan alasan"
   >
