@@ -71,7 +71,7 @@ export const getAllKaryawan = async (req, res, next) => {
         // juga oleh cabang ?distinct= di bawah)
         const baseQuery = `
       SELECT 
-        a.kar_nik AS NIK,
+        a.kar_nik AS nik,
         a.kar_nama AS Nama,
         a.kar_alamat AS Alamat,
         a.kar_telp AS Telp,
@@ -147,7 +147,7 @@ export const getAllKaryawan = async (req, res, next) => {
                 ? `DATE_FORMAT(sub.\`${target}\`, '%Y-%m-%d')`
                 : `sub.\`${target}\``
             const [drows] = await pool.query(
-                `SELECT DISTINCT ${dsel} AS value FROM (${baseQuery}${scoped.clause}) sub WHERE sub.\`${target}\` IS NOT NULL AND sub.\`${target}\` <> '' ORDER BY value LIMIT 500`,
+                `SELECT DISTINCT COALESCE(${dsel}, '') AS value FROM (${baseQuery}${scoped.clause}) sub ORDER BY value LIMIT 500`,
                 scoped.params
             )
             return success(res, drows.map((r) => r.value))

@@ -47,7 +47,10 @@ function clearAll() {
 }
 
 function onOk() {
-  emit("apply", isAllSelected.value ? [] : [...checked.value]);
+  const vals = isAllSelected.value
+    ? []
+    : checked.value.map((v) => (v === "(Kosong)" ? "" : v));
+  emit("apply", vals);
 }
 
 function onDocClick(e: MouseEvent) {
@@ -63,9 +66,14 @@ onMounted(async () => {
   document.addEventListener("keydown", onKey);
   try {
     const list = await props.fetchValues();
-    allValues.value = (list || []).map((v) => String(v)).filter((v) => v !== "");
+    const mapped = (list || []).map((v) =>
+      v === null || v === undefined || String(v).trim() === "" ? "(Kosong)" : String(v).trim()
+    );
+    allValues.value = Array.from(new Set(mapped));
     checked.value =
-      props.selected.length > 0 ? props.selected.map(String) : [...allValues.value];
+      props.selected.length > 0
+        ? props.selected.map((v) => (String(v).trim() === "" ? "(Kosong)" : String(v)))
+        : [...allValues.value];
   } catch {
     loadError.value = "Gagal memuat daftar nilai";
   } finally {

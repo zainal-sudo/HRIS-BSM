@@ -25,7 +25,7 @@ const initialFilters = reactive({
       }
     ]"
     :columns="[
-      { key: 'NIK', label: 'NIK' },
+      { key: 'nik', label: 'NIK' },
       { key: 'NIK_KTP', label: 'NIK KTP' },
       { key: 'Nama', label: 'Nama' },
       { key: 'StatusPerkawinan', label: 'Status Nikah' },
@@ -44,7 +44,7 @@ const initialFilters = reactive({
     ]"
     :per-page="15"
     search-placeholder="Cari nama, NIK, jabatan, departemen..."
-    primary-key="NIK"
+    primary-key="nik"
     add-label="Tambah Karyawan"
     add-form-path="/master/karyawan/form"
     edit-form-path="/master/karyawan/form"

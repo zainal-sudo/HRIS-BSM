@@ -77,22 +77,16 @@ export function applyColumnFilters(whereClause, params, query, allowedMap, excep
         const raw = query[`filter_${alias}`]
         if (raw === undefined || raw === null) continue
         const v = String(raw).trim()
-        if (!v) continue
-        // CONVERT dulu agar aman untuk kolom lama ber-charset latin1, lalu
-        // paksa collation yang sama dengan kolom utf8mb4 (hindari illegal mix).
-        clause += ` AND CONVERT(${col} USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ?`
-        out.push(`%${v}%`)
+        if (v === '' || v === '(Kosong)') {
+            clause += ` AND (${col} IS NULL OR ${col} = '')`
+        } else {
+            clause += ` AND CONVERT(${col} USING utf8mb4) COLLATE utf8mb4_general_ci LIKE ?`
+            out.push(`%${v}%`)
+        }
     }
     return { clause, params: out }
 }
 
-/**
- * Terapkan filter checklist per kolom dari query `filterSet_<Alias>`.
- * Nilai dikirim berulang (filterSet_Nama=a&filterSet_Nama=b) -> operator IN.
- * Axios mengirim array sebagai `filterSet_Nama[]=a`, keduanya didukung.
- * @param {string} [except] alias yang dikecualikan (untuk daftar distinct)
- * @returns {{ clause: string, params: Array }}
- */
 export function applyColumnFilterSets(whereClause, params, query, allowedMap, except = null) {
     let clause = whereClause
     const out = [...params]
@@ -102,12 +96,19 @@ export function applyColumnFilterSets(whereClause, params, query, allowedMap, ex
         let raw = query[`filterSet_${alias}`]
         if (raw === undefined) raw = query[`filterSet_${alias}[]`]
         if (raw === undefined || raw === null) continue
-        const arr = (Array.isArray(raw) ? raw : [raw])
-            .map((v) => String(v).trim())
-            .filter((v) => v !== '')
-        if (arr.length === 0) continue
-        clause += ` AND ${col} IN (${arr.map(() => '?').join(',')})`
-        out.push(...arr)
+        const arr = (Array.isArray(raw) ? raw : [raw]).map((v) => String(v).trim())
+        const hasBlank = arr.includes('') || arr.includes('(Kosong)')
+        const normalVals = arr.filter((v) => v !== '' && v !== '(Kosong)')
+
+        if (hasBlank && normalVals.length === 0) {
+            clause += ` AND (${col} IS NULL OR ${col} = '')`
+        } else if (hasBlank && normalVals.length > 0) {
+            clause += ` AND (${col} IS NULL OR ${col} = '' OR ${col} IN (${normalVals.map(() => '?').join(',')}))`
+            out.push(...normalVals)
+        } else if (!hasBlank && normalVals.length > 0) {
+            clause += ` AND ${col} IN (${normalVals.map(() => '?').join(',')})`
+            out.push(...normalVals)
+        }
     }
     return { clause, params: out }
 }
