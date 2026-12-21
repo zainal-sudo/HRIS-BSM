@@ -45,8 +45,13 @@ export const getAllLembur = async (req, res, next) => {
 
         // Filter unit
         if (req.user.user.toLowerCase() !== 'pusat') {
-            whereClause = ' WHERE e.kd_unit = ?'
-            params.push(req.user.kd_unit)
+            if (String(req.user.kd_unit).includes('%')) {
+                whereClause = ' WHERE e.nm_unit LIKE ?'
+                params.push(req.user.kd_unit)
+            } else {
+                whereClause = ' WHERE e.kd_unit = ?'
+                params.push(req.user.kd_unit)
+            }
         } else {
             whereClause = ' WHERE 1=1'
         }

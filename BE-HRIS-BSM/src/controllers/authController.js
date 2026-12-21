@@ -29,10 +29,11 @@ export const login = async (req, res, next) => {
         }
 
         const isPusat = user.user.toLowerCase() === 'pusat'
+        const isRoti = user.user.toLowerCase() === 'roti' || user.user.toLowerCase().includes('roti')
 
         const tokenPayload = {
             user: user.user,
-            kd_unit: isPusat ? '%' : String(user.kd_unit),
+            kd_unit: isPusat ? '%' : (isRoti ? 'RotiQ%' : String(user.kd_unit)),
             kar_nik: user.kar_nik || '',
             nm_unit: user.nm_unit || 'Pusat'
         }
