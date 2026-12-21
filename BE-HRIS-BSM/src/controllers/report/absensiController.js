@@ -24,6 +24,8 @@ export const getLaporanAbsensi = async (req, res, next) => {
 
         // Filter unit (pusat / unit)
         const unitFilter = req.user.user.toLowerCase() === 'pusat' ? '%' : req.user.kd_unit
+        const useUnitName = unitFilter !== '%' && String(unitFilter).includes('%')
+        const unitWhere = useUnitName ? 'z.nm_unit LIKE ?' : 'x.kar_kd_unit LIKE ?'
 
         // Query SQL dengan parameter
         let query = `
@@ -82,7 +84,7 @@ export const getLaporanAbsensi = async (req, res, next) => {
         LEFT JOIN tjabatan y ON x.kar_kd_jabat = y.kd_jabat
         LEFT JOIN tunit z ON z.kd_unit = x.kar_kd_unit
         LEFT JOIN tharilibur l ON l.hl_tanggal = b.dt
-        WHERE x.kar_kd_unit LIKE ?
+        WHERE ${unitWhere}
       )
       SELECT
         DATE_FORMAT(s.dt, '%Y-%m-%d') AS Tanggal,
