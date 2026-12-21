@@ -307,15 +307,23 @@ export const getRiwayatPkwt = async (req, res, next) => {
 
 export const lookupKaryawanAktif = async (req, res, next) => {
     try {
-        let query = 'SELECT kar_nik AS NIK, kar_nik_ktp AS NIK_KTP, kar_nama AS Nama FROM tkaryawan WHERE kar_status_aktif = 1'
+        let query = `SELECT k.kar_nik AS NIK, k.kar_nik_ktp AS NIK_KTP, k.kar_nama AS Nama, u.nm_unit AS Unit
+                     FROM tkaryawan k
+                     LEFT JOIN tunit u ON u.kd_unit = k.kar_kd_unit
+                     WHERE k.kar_status_aktif = 1`
         const params = []
 
         if (req.user.user.toLowerCase() !== 'pusat') {
-            query += ' AND kar_kd_unit = ?'
-            params.push(req.user.kd_unit)
+            if (String(req.user.kd_unit).includes('%')) {
+                query += ' AND u.nm_unit LIKE ?'
+                params.push(req.user.kd_unit)
+            } else {
+                query += ' AND k.kar_kd_unit = ?'
+                params.push(req.user.kd_unit)
+            }
         }
 
-        query += ' ORDER BY kar_nama'
+        query += ' ORDER BY k.kar_nama'
 
         const [rows] = await pool.query(query, params)
         success(res, rows)
