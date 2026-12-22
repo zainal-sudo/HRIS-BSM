@@ -188,7 +188,7 @@ export const getMaxKode = async (req, res, next) => {
 export const getLemburById = async (req, res, next) => {
     try {
         const [rows] = await pool.query(
-            'SELECT * FROM tlembur WHERE lem_nomor = ?',
+            `SELECT lem_nomor, lem_kar_nik, DATE_FORMAT(lem_tanggal, '%Y-%m-%d') AS lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi FROM tlembur WHERE lem_nomor = ?`,
             [req.params.id]
         )
 
