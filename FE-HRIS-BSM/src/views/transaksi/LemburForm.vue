@@ -309,7 +309,7 @@ async function save(): Promise<string> {
     return data.message || "Data lembur berhasil diperbarui.";
   }
   const { data } = await api.post("/lembur", payload);
-  return data.message || "Data lembur berhasil disimpan.";
+  return data.message || "Data lembur masuk antrian persetujuan.";
 }
 
 watch(inputMode, (mode) => {

@@ -12,23 +12,82 @@ const uploadsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..',
  * Browse lembur dengan filter tanggal dan unit
  */
 
-// Whitelist sort & filter kolom (alias frontend -> kolom SQL)
+const TABEL_LEMBUR = 'tlembur'
+const TABEL_TAMPUNG = 'tlemburtampung'
+
+const nomorBerikutnya = async (db, tanggal) => {
+    const d = new Date(tanggal)
+    const yymm = d.getFullYear().toString().slice(2) + String(d.getMonth() + 1).padStart(2, '0')
+    const prefix = `LMB.${yymm}.`
+
+    const [rows] = await db.query(
+        'SELECT MAX(lem_nomor) AS maxNomor FROM tlemburtampung WHERE lem_nomor LIKE ?',
+        [`${prefix}%`]
+    )
+
+    let nextNum = 1
+    if (rows[0]?.maxNomor) {
+        nextNum = parseInt(rows[0].maxNomor.split('.')[2]) + 1
+    }
+
+    return `${prefix}${String(nextNum).padStart(4, '0')}`
+}
+
+const cariTabelNomor = async (nomor) => {
+    const urutan = String(nomor).startsWith('LMB.') ? [TABEL_TAMPUNG, TABEL_LEMBUR] : [TABEL_LEMBUR, TABEL_TAMPUNG]
+
+    for (const tabel of urutan) {
+        const [rows] = await pool.query(`SELECT lem_nomor FROM ${tabel} WHERE lem_nomor = ?`, [nomor])
+        if (rows.length > 0) return tabel
+    }
+
+    return null
+}
+
+const kolomLembur = (tabel) => tabel === TABEL_TAMPUNG ? '*, lem_status' : '*, NULL AS lem_status'
+
+const menitDariJam = (jam) => {
+    const [h, m] = String(jam || '').split(':').map(Number)
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null
+    return h * 60 + m
+}
+
+const hitungDurasiLembur = (jamMulai, jamAkhir) => {
+    const mulai = menitDariJam(jamMulai)
+    const akhir = menitDariJam(jamAkhir)
+    if (mulai === null || akhir === null) return null
+    const total = akhir >= mulai ? akhir - mulai : akhir + 24 * 60 - mulai
+    const jam = Math.floor(total / 60)
+    const menit = total % 60
+    return `${String(jam).padStart(2, '0')}:${String(menit).padStart(2, '0')}`
+}
+
+const hitungPoinLembur = (jamMulai, jamAkhir) => {
+    const mulai = menitDariJam(jamMulai)
+    const akhir = menitDariJam(jamAkhir)
+    if (mulai === null || akhir === null) return 0
+    const durasiJam = (akhir >= mulai ? akhir - mulai : akhir + 24 * 60 - mulai) / 60
+    if (durasiJam <= 0) return 0
+    const poin = durasiJam <= 1 ? durasiJam * 1.5 : 1.5 + (durasiJam - 1) * 2
+    return Math.round(poin * 10000) / 10000
+}
+
+// Whitelist sort & filter kolom pada subquery UNION (alias frontend -> alias sub).
 // Jam_out adalah agregasi sehingga tidak ikut sort/filter.
-// Kolom tanggal dibungkus DATE_FORMAT agar konsisten 'YYYY-MM-DD'.
-const DF = (col) => `DATE_FORMAT(${col}, '%Y-%m-%d')`
 const BROWSE_COLUMNS = {
-    Nomor: 'a.lem_nomor',
-    NIK: 'a.lem_kar_nik',
-    Nama: 'b.kar_nama',
-    Jabatan: 'c.nm_jabat',
-    Departmen: 'd.nm_dept',
-    Unit: 'e.nm_unit',
-    Tanggal: DF('a.lem_tanggal'),
-    JamMulai: 'a.lem_jammulai',
-    JamAkhir: 'a.lem_jamakhir',
-    Keterangan: 'a.lem_keterangan',
-    Poin: 'a.lem_poin',
-    Durasi: 'a.lem_durasi',
+    Nomor: 'sub.`Nomor`',
+    NIK: 'sub.`NIK`',
+    Nama: 'sub.`Nama`',
+    Jabatan: 'sub.`Jabatan`',
+    Departmen: 'sub.`Departmen`',
+    Unit: 'sub.`Unit`',
+    Tanggal: 'sub.`Tanggal`',
+    JamMulai: 'sub.`JamMulai`',
+    JamAkhir: 'sub.`JamAkhir`',
+    Keterangan: 'sub.`Keterangan`',
+    Poin: 'sub.`Poin`',
+    Durasi: 'sub.`Durasi`',
+    Status: 'sub.`Status`',
 }
 const DATE_ALIASES = new Set(['Tanggal'])
 export const getAllLembur = async (req, res, next) => {
@@ -69,7 +128,7 @@ export const getAllLembur = async (req, res, next) => {
             params.push(`%${search}%`, `%${search}%`, `%${search}%`)
         }
 
-        const baseQuery = `
+        const selectLembur = `
       SELECT 
         a.lem_nomor AS Nomor,
         a.lem_kar_nik AS NIK,
@@ -84,7 +143,8 @@ export const getAllLembur = async (req, res, next) => {
         MAX(CASE WHEN f.status_absen IN (1,2) THEN TIME(f.tanggal) END) AS Jam_out,
         a.lem_poin AS Poin,
         a.lem_durasi AS Durasi,
-        a.lem_foto AS foto
+        a.lem_foto AS foto,
+        NULL AS Status
       FROM tlembur a
       LEFT JOIN tkaryawan b ON a.lem_kar_nik = b.kar_nik
       LEFT JOIN tjabatan c ON c.kd_jabat = b.kar_kd_jabat
@@ -93,50 +153,69 @@ export const getAllLembur = async (req, res, next) => {
       LEFT JOIN tabsensitampung f ON (f.kar_nik = a.lem_kar_nik AND COALESCE(f.tanggal_kerja, DATE(f.tanggal)) = a.lem_tanggal)
     `
 
+        const selectTampung = `
+      SELECT 
+        a.lem_nomor AS Nomor,
+        a.lem_kar_nik AS NIK,
+        b.kar_nama AS Nama,
+        c.nm_jabat AS Jabatan,
+        d.nm_dept AS Departmen,
+        e.nm_unit AS Unit,
+        DATE_FORMAT(a.lem_tanggal, '%Y-%m-%d') AS Tanggal,
+        a.lem_jammulai AS JamMulai,
+        a.lem_jamakhir AS JamAkhir,
+        a.lem_keterangan AS Keterangan,
+        MAX(CASE WHEN f.status_absen IN (1,2) THEN TIME(f.tanggal) END) AS Jam_out,
+        a.lem_poin AS Poin,
+        a.lem_durasi AS Durasi,
+        a.lem_foto AS foto,
+        a.lem_status AS Status
+      FROM tlemburtampung a
+      LEFT JOIN tkaryawan b ON a.lem_kar_nik = b.kar_nik
+      LEFT JOIN tjabatan c ON c.kd_jabat = b.kar_kd_jabat
+      LEFT JOIN tdept d ON d.kd_dept = b.kar_kd_dept
+      LEFT JOIN tunit e ON e.kd_unit = b.kar_kd_unit
+      LEFT JOIN tabsensitampung f ON (f.kar_nik = a.lem_kar_nik AND COALESCE(f.tanggal_kerja, DATE(f.tanggal)) = a.lem_tanggal)
+    `
+
+        const groupBy = `
+      GROUP BY a.lem_nomor, a.lem_kar_nik, b.kar_nama, c.nm_jabat, d.nm_dept, e.nm_unit, a.lem_tanggal, a.lem_jammulai, a.lem_jamakhir, a.lem_keterangan, a.lem_poin, a.lem_durasi, a.lem_foto
+    `
+
+        const baseQuery = `${selectLembur}${whereClause}${groupBy} UNION ALL ${selectTampung}${whereClause} AND COALESCE(a.lem_status, '') <> 'ACCEPT'${groupBy}`
+        const baseParams = [...params, ...params]
+
         // Filter per kolom (?filter_Nama=teks, ?filterSet_Nama=a&filterSet_Nama=b) + sorting (?sort_by=, ?sort_dir=)
-        const scopedWhere = whereClause
-        const scopedParams = [...params]
-        const filtered = applyAllColumnFilters(whereClause, params, req.query, BROWSE_COLUMNS)
-        whereClause = filtered.clause
+        const filtered = applyAllColumnFilters('', [], req.query, BROWSE_COLUMNS)
+        const subWhere = filtered.clause ? ` WHERE 1=1 ${filtered.clause}` : ''
         const filteredParams = filtered.params
-        const orderBy = buildOrderBy(req.query, BROWSE_COLUMNS, 'ORDER BY a.lem_tanggal DESC')
+        const orderBy = buildOrderBy(req.query, BROWSE_COLUMNS, 'ORDER BY Tanggal DESC')
 
         // ?distinct=Nama -> daftar nilai unik untuk popup filter header
-        // Catatan: TIDAK memakai baseQuery karena agregasi MAX(Jam_out) tanpa
-        // GROUP BY akan menciutkan subquery menjadi 1 baris. Pakai query
-        // ringan tanpa join f dan tanpa agregasi (kolom Jam_out memang
-        // dikecualikan dari sort/filter).
         if (req.query.distinct && BROWSE_COLUMNS[req.query.distinct]) {
             const target = req.query.distinct
-            const dcol = BROWSE_COLUMNS[target]
-            const scoped = applyAllColumnFilters(scopedWhere, scopedParams, req.query, BROWSE_COLUMNS, target)
+            const scoped = applyAllColumnFilters('', [], req.query, BROWSE_COLUMNS, target)
             const dsel = DATE_ALIASES.has(target)
-                ? `DATE_FORMAT(${dcol}, '%Y-%m-%d')`
-                : dcol
+                ? `DATE_FORMAT(sub.\`${target}\`, '%Y-%m-%d')`
+                : `sub.\`${target}\``
             const [drows] = await pool.query(
-                `SELECT DISTINCT ${dsel} AS value
-         FROM tlembur a
-         LEFT JOIN tkaryawan b ON a.lem_kar_nik = b.kar_nik
-         LEFT JOIN tjabatan c ON c.kd_jabat = b.kar_kd_jabat
-         LEFT JOIN tdept d ON d.kd_dept = b.kar_kd_dept
-         LEFT JOIN tunit e ON e.kd_unit = b.kar_kd_unit
-         ${scoped.clause} AND ${dcol} IS NOT NULL AND ${dcol} <> '' ORDER BY value LIMIT 500`,
-                scoped.params
+                `SELECT DISTINCT ${dsel} AS value FROM (${baseQuery}) sub WHERE 1=1 ${scoped.clause} AND sub.\`${target}\` IS NOT NULL AND sub.\`${target}\` <> '' ORDER BY value LIMIT 500`,
+                [...baseParams, ...scoped.params]
             )
             return success(res, drows.map((r) => r.value))
         }
 
         // Count
         const [countResult] = await pool.query(
-            `SELECT COUNT(*) as total FROM (${baseQuery}${whereClause}) as sub`,
-            filteredParams
+            `SELECT COUNT(*) as total FROM (${baseQuery}) as sub ${subWhere}`,
+            [...baseParams, ...filteredParams]
         )
         const total = countResult[0].total
 
         // Data
         const [rows] = await pool.query(
-            `${baseQuery}${whereClause} GROUP BY a.lem_nomor, a.lem_kar_nik, b.kar_nama, c.nm_jabat, d.nm_dept, e.nm_unit, a.lem_tanggal, a.lem_jammulai, a.lem_jamakhir, a.lem_keterangan ${orderBy} LIMIT ? OFFSET ?`,
-            [...filteredParams, perPage, offset]
+            `SELECT * FROM (${baseQuery}) as sub ${subWhere} ${orderBy} LIMIT ? OFFSET ?`,
+            [...baseParams, ...filteredParams, perPage, offset]
         )
 
         paginated(res, rows, {
@@ -158,22 +237,8 @@ export const getAllLembur = async (req, res, next) => {
 export const getMaxKode = async (req, res, next) => {
     try {
         const tanggal = req.query.tanggal || new Date().toISOString().split('T')[0]
-        const d = new Date(tanggal)
-        const yymm = d.getFullYear().toString().slice(2) + String(d.getMonth() + 1).padStart(2, '0')
-        const prefix = `LEM.${yymm}.`
+        const kode = await nomorBerikutnya(pool, tanggal)
 
-        const [rows] = await pool.query(
-            'SELECT MAX(lem_nomor) AS maxNomor FROM tlembur WHERE lem_nomor LIKE ?',
-            [`${prefix}%`]
-        )
-
-        let nextNum = 1
-        if (rows[0]?.maxNomor) {
-            const parts = rows[0].maxNomor.split('.')
-            nextNum = parseInt(parts[2]) + 1
-        }
-
-        const kode = `${prefix}${String(nextNum).padStart(4, '0')}`
         success(res, { kode })
 
     } catch (err) {
@@ -187,8 +252,14 @@ export const getMaxKode = async (req, res, next) => {
  */
 export const getLemburById = async (req, res, next) => {
     try {
+        const tabel = await cariTabelNomor(req.params.id)
+
+        if (!tabel) {
+            return error(res, 'Data lembur tidak ditemukan', 404)
+        }
+
         const [rows] = await pool.query(
-            `SELECT lem_nomor, lem_kar_nik, DATE_FORMAT(lem_tanggal, '%Y-%m-%d') AS lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi FROM tlembur WHERE lem_nomor = ?`,
+            `SELECT ${kolomLembur(tabel)} FROM ${tabel} WHERE lem_nomor = ?`,
             [req.params.id]
         )
 
@@ -252,19 +323,26 @@ export const getDetailKaryawan = async (req, res, next) => {
  */
 export const createLembur = async (req, res, next) => {
     try {
-        const { lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi } = req.body
+        const { lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto } = req.body
 
         if (!lem_kar_nik || !lem_tanggal || !lem_jammulai || !lem_jamakhir) {
             return error(res, 'NIK, tanggal, jam mulai, dan jam akhir wajib diisi', 400)
         }
 
-        const [result] = await pool.query(
-            'INSERT INTO tlembur (lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto || null, lem_poin, lem_durasi]
+        const nomor = lem_nomor && String(lem_nomor).startsWith('LMB.')
+            ? lem_nomor
+            : await nomorBerikutnya(pool, lem_tanggal)
+
+        await pool.query(
+            'INSERT INTO tlemburtampung (lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi, lem_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto || null, hitungPoinLembur(lem_jammulai, lem_jamakhir), hitungDurasiLembur(lem_jammulai, lem_jamakhir), 'PENDING']
         )
 
-        const [rows] = await pool.query('SELECT * FROM tlembur WHERE lem_nomor = ?', [lem_nomor])
-        success(res, rows[0], 'Data lembur berhasil disimpan', 201)
+        const [rows] = await pool.query(
+            `SELECT ${kolomLembur(TABEL_TAMPUNG)} FROM tlemburtampung WHERE lem_nomor = ?`,
+            [nomor]
+        )
+        success(res, rows[0], 'Data lembur masuk antrian persetujuan', 201)
 
     } catch (err) {
         next(err)
@@ -277,14 +355,23 @@ export const createLembur = async (req, res, next) => {
  */
 export const updateLembur = async (req, res, next) => {
     try {
-        const { lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi } = req.body
+        const { lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto } = req.body
+
+        const tabel = await cariTabelNomor(req.params.id)
+
+        if (!tabel) {
+            return error(res, 'Data lembur tidak ditemukan', 404)
+        }
 
         await pool.query(
-            'UPDATE tlembur SET lem_kar_nik=?, lem_tanggal=?, lem_jammulai=?, lem_jamakhir=?, lem_keterangan=?, lem_foto=?, lem_poin=?, lem_durasi=? WHERE lem_nomor=?',
-            [lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto || null, lem_poin, lem_durasi, req.params.id]
+            `UPDATE ${tabel} SET lem_kar_nik=?, lem_tanggal=?, lem_jammulai=?, lem_jamakhir=?, lem_keterangan=?, lem_foto=?, lem_poin=?, lem_durasi=? WHERE lem_nomor=?`,
+            [lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto || null, hitungPoinLembur(lem_jammulai, lem_jamakhir), hitungDurasiLembur(lem_jammulai, lem_jamakhir), req.params.id]
         )
 
-        const [rows] = await pool.query('SELECT * FROM tlembur WHERE lem_nomor = ?', [req.params.id])
+        const [rows] = await pool.query(
+            `SELECT ${kolomLembur(tabel)} FROM ${tabel} WHERE lem_nomor = ?`,
+            [req.params.id]
+        )
         success(res, rows[0], 'Data lembur berhasil diupdate')
 
     } catch (err) {
@@ -298,12 +385,17 @@ export const updateLembur = async (req, res, next) => {
  */
 export const deleteLembur = async (req, res, next) => {
     try {
-        const [existing] = await pool.query('SELECT * FROM tlembur WHERE lem_nomor = ?', [req.params.id])
-        if (existing.length === 0) {
+        const tabel = await cariTabelNomor(req.params.id)
+
+        if (!tabel) {
             return error(res, 'Data lembur tidak ditemukan', 404)
         }
 
-        await pool.query('DELETE FROM tlembur WHERE lem_nomor = ?', [req.params.id])
+        if (tabel === TABEL_LEMBUR) {
+            await pool.query('DELETE FROM tlemburtampung WHERE lem_nomor_tujuan = ?', [req.params.id])
+        }
+
+        await pool.query(`DELETE FROM ${tabel} WHERE lem_nomor = ?`, [req.params.id])
         success(res, null, 'Data lembur berhasil dihapus')
 
     } catch (err) {
@@ -351,39 +443,19 @@ export const createLemburBatch = async (req, res, next) => {
         await conn.beginTransaction()
 
         const results = []
-        let counter = 1
         for (const row of rows) {
-            // Generate nomor otomatis per baris
-            const d = new Date(lem_tanggal)
-            const yymm = d.getFullYear().toString().slice(2) + String(d.getMonth() + 1).padStart(2, '0')
-            const prefix = `LEM.${yymm}.`
-
-            const [maxRows] = await conn.query(
-                'SELECT MAX(lem_nomor) AS maxNomor FROM tlembur WHERE lem_nomor LIKE ?',
-                [`${prefix}%`]
-            )
-
-            let nextNum = 1
-            if (maxRows[0]?.maxNomor) {
-                const parts = maxRows[0].maxNomor.split('.')
-                nextNum = parseInt(parts[2]) + counter
-            } else {
-                nextNum = counter
-            }
-
-            const lem_nomor = `${prefix}${String(nextNum).padStart(4, '0')}`
+            const lem_nomor = await nomorBerikutnya(conn, lem_tanggal)
 
             await conn.query(
-                'INSERT INTO tlembur (lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [lem_nomor, row.nik, lem_tanggal, row.jamMulai, row.jamAkhir, row.keterangan || lem_keterangan, lem_foto || null, row.poin, row.durasi]
+                'INSERT INTO tlemburtampung (lem_nomor, lem_kar_nik, lem_tanggal, lem_jammulai, lem_jamakhir, lem_keterangan, lem_foto, lem_poin, lem_durasi, lem_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [lem_nomor, row.nik, lem_tanggal, row.jamMulai, row.jamAkhir, row.keterangan || lem_keterangan, lem_foto || null, hitungPoinLembur(row.jamMulai, row.jamAkhir), hitungDurasiLembur(row.jamMulai, row.jamAkhir), 'PENDING']
             )
 
             results.push({ lem_nomor, nik: row.nik })
-            counter++
         }
 
         await conn.commit()
-        success(res, results, `Berhasil menyimpan ${rows.length} data lembur`, 201)
+        success(res, results, `Berhasil menyimpan ${rows.length} data lembur, menunggu persetujuan`, 201)
 
     } catch (err) {
         await conn.rollback()

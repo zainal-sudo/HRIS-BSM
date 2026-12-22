@@ -56,10 +56,12 @@ async function loadAlasan() {
   }
 }
 
-async function fetchMaxKode(tanggal: string) {
+async function fetchMaxKode(tanggal: string, alasan: string | null = form.alasan) {
   if (inputMode.value === "batch") return;
   try {
-    const { data } = await api.get("/izin/max-kode", { params: { tanggal } });
+    const params: Record<string, string> = { tanggal };
+    if (alasan) params.alasan = alasan;
+    const { data } = await api.get("/izin/max-kode", { params });
     form.ij_nomor = data.data.kode;
   } catch (e) {
     toast.error(getErrorMessage(e, "Gagal generate nomor"));
@@ -100,7 +102,7 @@ function onKaryawanSelect(row: { NIK: string; Nama: string }) {
 function onTanggalChange(v: string) {
   form.tanggal = v;
   if (form.kar_nik) loadKaryawan(form.kar_nik);
-  fetchMaxKode(v);
+  fetchMaxKode(v, form.alasan);
 }
 
 function addTanggal() {
@@ -279,8 +281,15 @@ async function save(): Promise<string> {
 }
 
 watch(inputMode, (mode) => {
-  if (mode === "single" && !isEdit.value) fetchMaxKode(form.tanggal);
+  if (mode === "single" && !isEdit.value) fetchMaxKode(form.tanggal, form.alasan);
 });
+
+watch(
+  () => form.alasan,
+  (alasan) => {
+    if (!isEdit.value && inputMode.value === "single") fetchMaxKode(form.tanggal, alasan);
+  }
+);
 
 onMounted(() => {
   loadAlasan();

@@ -8,19 +8,58 @@ import { fileURLToPath } from 'url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-// Whitelist sort & filter kolom (alias frontend -> kolom SQL)
-// Kolom tanggal dibungkus DATE_FORMAT agar konsisten 'YYYY-MM-DD'.
-const DF = (col) => `DATE_FORMAT(${col}, '%Y-%m-%d')`
+const TABEL_IZIN = 'tijin'
+const TABEL_TAMPUNG = 'tijintampung'
+
+const tabelUntuk = (alasan) => (alasan === 'Masuk' ? TABEL_TAMPUNG : TABEL_IZIN)
+const prefixUntuk = (alasan) => (alasan === 'Masuk' ? 'TIJ' : 'IJN')
+
+const nomorBerikutnya = async (db, alasan, tanggal) => {
+    const d = new Date(tanggal)
+    const yymm = d.getFullYear().toString().slice(2) + String(d.getMonth() + 1).padStart(2, '0')
+    const prefix = `${prefixUntuk(alasan)}.${yymm}.`
+    const tabel = tabelUntuk(alasan)
+
+    const [rows] = await db.query(
+        `SELECT MAX(ij_nomor) AS maxNomor FROM ${tabel} WHERE ij_nomor LIKE ?`,
+        [`${prefix}%`]
+    )
+
+    let nextNum = 1
+    if (rows[0]?.maxNomor) {
+        nextNum = parseInt(rows[0].maxNomor.split('.')[2]) + 1
+    }
+
+    return `${prefix}${String(nextNum).padStart(4, '0')}`
+}
+
+const cariTabelNomor = async (nomor) => {
+    const urutan = String(nomor).startsWith('TIJ.') ? [TABEL_TAMPUNG, TABEL_IZIN] : [TABEL_IZIN, TABEL_TAMPUNG]
+
+    for (const tabel of urutan) {
+        const [rows] = await pool.query(`SELECT ij_nomor FROM ${tabel} WHERE ij_nomor = ?`, [nomor])
+        if (rows.length > 0) return tabel
+    }
+
+    return null
+}
+
+const kolomIzin = (tabel) => tabel === TABEL_TAMPUNG
+    ? 'ij_nomor, kar_nik, DATE_FORMAT(tanggal, \'%Y-%m-%d\') AS tanggal, alasan, Keterangan AS keterangan, ij_foto, ij_shift, ij_status'
+    : 'ij_nomor, kar_nik, DATE_FORMAT(tanggal, \'%Y-%m-%d\') AS tanggal, alasan, keterangan, ij_foto, ij_shift, NULL AS ij_status'
+
+// Whitelist sort & filter kolom pada subquery UNION (alias frontend -> alias sub).
 const BROWSE_COLUMNS = {
-    Nomor: 'a.ij_nomor',
-    NIK: 'a.kar_nik',
-    Nama: 'b.kar_nama',
-    Jabatan: 'c.nm_jabat',
-    Departmen: 'd.nm_dept',
-    Unit: 'e.nm_unit',
-    Tanggal: DF('a.tanggal'),
-    Alasan: 'a.alasan',
-    Keterangan: 'a.keterangan',
+    Nomor: 'sub.`Nomor`',
+    NIK: 'sub.`NIK`',
+    Nama: 'sub.`Nama`',
+    Jabatan: 'sub.`Jabatan`',
+    Departmen: 'sub.`Departmen`',
+    Unit: 'sub.`Unit`',
+    Tanggal: 'sub.`Tanggal`',
+    Alasan: 'sub.`Alasan`',
+    Keterangan: 'sub.`Keterangan`',
+    Status: 'sub.`Status`',
 }
 const DATE_ALIASES = new Set(['Tanggal'])
 
@@ -67,7 +106,7 @@ export const getAllIzin = async (req, res, next) => {
             params.push(`%${search}%`, `%${search}%`, `%${search}%`)
         }
 
-        const baseQuery = `
+        const selectIzin = `
       SELECT 
         a.ij_nomor AS Nomor,
         a.kar_nik AS NIK,
@@ -78,7 +117,8 @@ export const getAllIzin = async (req, res, next) => {
         DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS Tanggal,
         a.alasan AS Alasan,
         a.keterangan AS Keterangan,
-        a.ij_foto AS foto
+        a.ij_foto AS foto,
+        NULL AS Status
       FROM tijin a
       LEFT JOIN tkaryawan b ON a.kar_nik = b.kar_nik
       LEFT JOIN tjabatan c ON c.kd_jabat = b.kar_kd_jabat
@@ -86,39 +126,60 @@ export const getAllIzin = async (req, res, next) => {
       LEFT JOIN tunit e ON e.kd_unit = b.kar_kd_unit
     `
 
+        const selectTampung = `
+      SELECT 
+        a.ij_nomor AS Nomor,
+        a.kar_nik AS NIK,
+        b.kar_nama AS Nama,
+        c.nm_jabat AS Jabatan,
+        d.nm_dept AS Departmen,
+        e.nm_unit AS Unit,
+        DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS Tanggal,
+        a.alasan AS Alasan,
+        a.Keterangan AS Keterangan,
+        a.ij_foto AS foto,
+        a.ij_status AS Status
+      FROM tijintampung a
+      LEFT JOIN tkaryawan b ON a.kar_nik = b.kar_nik
+      LEFT JOIN tjabatan c ON c.kd_jabat = b.kar_kd_jabat
+      LEFT JOIN tdept d ON d.kd_dept = b.kar_kd_dept
+      LEFT JOIN tunit e ON e.kd_unit = b.kar_kd_unit
+    `
+
+        const baseQuery = `${selectIzin}${whereClause} UNION ALL ${selectTampung}${whereClause} AND COALESCE(a.ij_status, '') <> 'ACCEPT'`
+        const baseParams = [...params, ...params]
+
         // Filter per kolom (?filter_Nama=teks, ?filterSet_Nama=a&filterSet_Nama=b) + sorting (?sort_by=, ?sort_dir=)
-        const scopedWhere = whereClause
-        const scopedParams = [...params]
-        const filtered = applyAllColumnFilters(whereClause, params, req.query, BROWSE_COLUMNS)
-        whereClause = filtered.clause
+        const filtered = applyAllColumnFilters('', [], req.query, BROWSE_COLUMNS)
+        const subWhere = filtered.clause ? ` WHERE 1=1 ${filtered.clause}` : ''
         const filteredParams = filtered.params
-        const orderBy = buildOrderBy(req.query, BROWSE_COLUMNS, 'ORDER BY a.tanggal DESC')
+        const orderBy = buildOrderBy(req.query, BROWSE_COLUMNS, 'ORDER BY Tanggal DESC')
 
         // ?distinct=Nama -> daftar nilai unik untuk popup filter header
         if (req.query.distinct && BROWSE_COLUMNS[req.query.distinct]) {
             const target = req.query.distinct
-            const scoped = applyAllColumnFilters(scopedWhere, scopedParams, req.query, BROWSE_COLUMNS, target)
+            const scoped = applyAllColumnFilters('', [], req.query, BROWSE_COLUMNS, target)
             const dsel = DATE_ALIASES.has(target)
                 ? `DATE_FORMAT(sub.\`${target}\`, '%Y-%m-%d')`
                 : `sub.\`${target}\``
             const [drows] = await pool.query(
-                `SELECT DISTINCT ${dsel} AS value FROM (${baseQuery}${scoped.clause}) sub WHERE sub.\`${target}\` IS NOT NULL AND sub.\`${target}\` <> '' ORDER BY value LIMIT 500`,
-                scoped.params
+                `SELECT DISTINCT ${dsel} AS value FROM (${baseQuery}) sub WHERE 1=1 ${scoped.clause} AND sub.\`${target}\` IS NOT NULL AND sub.\`${target}\` <> '' ORDER BY value LIMIT 500`,
+                [...baseParams, ...scoped.params]
             )
             return success(res, drows.map((r) => r.value))
         }
 
         // Count
         const [countResult] = await pool.query(
-            `SELECT COUNT(*) as total FROM (${baseQuery}${whereClause}) as sub`,
-            filteredParams
+            `SELECT COUNT(*) as total FROM (${baseQuery}) as sub ${subWhere}`,
+            [...baseParams, ...filteredParams]
         )
         const total = countResult[0].total
 
         // Data
         const [rows] = await pool.query(
-            `${baseQuery}${whereClause} ${orderBy} LIMIT ? OFFSET ?`,
-            [...filteredParams, perPage, offset]
+            `SELECT * FROM (${baseQuery}) as sub ${subWhere} ${orderBy} LIMIT ? OFFSET ?`,
+            [...baseParams, ...filteredParams, perPage, offset]
         )
 
         paginated(res, rows, {
@@ -140,22 +201,9 @@ export const getAllIzin = async (req, res, next) => {
 export const getMaxKode = async (req, res, next) => {
     try {
         const tanggal = req.query.tanggal || new Date().toISOString().split('T')[0]
-        const d = new Date(tanggal)
-        const yymm = d.getFullYear().toString().slice(2) + String(d.getMonth() + 1).padStart(2, '0')
-        const prefix = `IJN.${yymm}.`
+        const alasan = req.query.alasan || ''
+        const kode = await nomorBerikutnya(pool, alasan, tanggal)
 
-        const [rows] = await pool.query(
-            'SELECT MAX(ij_nomor) AS maxNomor FROM tijin WHERE ij_nomor LIKE ?',
-            [`${prefix}%`]
-        )
-
-        let nextNum = 1
-        if (rows[0]?.maxNomor) {
-            const parts = rows[0].maxNomor.split('.')
-            nextNum = parseInt(parts[2]) + 1
-        }
-
-        const kode = `${prefix}${String(nextNum).padStart(4, '0')}`
         success(res, { kode })
 
     } catch (err) {
@@ -169,9 +217,14 @@ export const getMaxKode = async (req, res, next) => {
  */
 export const getIzinById = async (req, res, next) => {
     try {
+        const tabel = await cariTabelNomor(req.params.id)
+
+        if (!tabel) {
+            return error(res, 'Data izin tidak ditemukan', 404)
+        }
+
         const [rows] = await pool.query(
-            `SELECT ij_nomor, kar_nik, DATE_FORMAT(tanggal, '%Y-%m-%d') AS tanggal, alasan, keterangan, ij_foto, ij_shift
-             FROM tijin WHERE ij_nomor = ?`,
+            `SELECT ${kolomIzin(tabel)} FROM ${tabel} WHERE ij_nomor = ?`,
             [req.params.id]
         )
 
@@ -301,13 +354,34 @@ export const createIzin = async (req, res, next) => {
             }
         }
 
-        const [result] = await pool.query(
-            'INSERT INTO tijin (ij_nomor, kar_nik, tanggal, alasan, keterangan, ij_foto, ij_shift) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [ij_nomor, kar_nik, tanggal, alasan, keterangan, ij_foto || null, ij_shift || 0]
-        )
+        const tabel = tabelUntuk(alasan)
+        const prefix = prefixUntuk(alasan)
+        const nomor = ij_nomor && String(ij_nomor).startsWith(`${prefix}.`)
+            ? ij_nomor
+            : await nomorBerikutnya(pool, alasan, tanggal)
 
-        const [rows] = await pool.query('SELECT * FROM tijin WHERE ij_nomor = ?', [ij_nomor])
-        success(res, rows[0], 'Data izin berhasil disimpan', 201)
+        if (tabel === TABEL_TAMPUNG) {
+            await pool.query(
+                'INSERT INTO tijintampung (ij_nomor, kar_nik, tanggal, alasan, Keterangan, ij_foto, ij_shift, ij_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [nomor, kar_nik, tanggal, alasan, keterangan, ij_foto || null, ij_shift || 0, 'PENDING']
+            )
+        } else {
+            await pool.query(
+                'INSERT INTO tijin (ij_nomor, kar_nik, tanggal, alasan, keterangan, ij_foto, ij_shift) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [nomor, kar_nik, tanggal, alasan, keterangan, ij_foto || null, ij_shift || 0]
+            )
+        }
+
+        const [rows] = await pool.query(
+            `SELECT ${kolomIzin(tabel)} FROM ${tabel} WHERE ij_nomor = ?`,
+            [nomor]
+        )
+        success(
+            res,
+            rows[0],
+            tabel === TABEL_TAMPUNG ? 'Data izin masuk menunggu persetujuan' : 'Data izin berhasil disimpan',
+            201
+        )
 
     } catch (err) {
         next(err)
@@ -328,21 +402,32 @@ export const updateIzin = async (req, res, next) => {
                 `SELECT 
           12 
             - COALESCE((SELECT COUNT(*) FROM tharilibur WHERE hl_ispotongcuti = 1 AND YEAR(hl_tanggal) = YEAR(CURDATE())), 0)
-            - COALESCE((SELECT COUNT(*) FROM tijin WHERE kar_nik = ? AND alasan = 'Cuti Tahunan' AND YEAR(tanggal) = YEAR(CURDATE())), 0)
+            - COALESCE((SELECT COUNT(*) FROM tijin WHERE kar_nik = ? AND alasan = 'Cuti Tahunan' AND YEAR(tanggal) = YEAR(CURDATE()) AND ij_nomor <> ?), 0)
             AS sisa_cuti`,
-                [kar_nik]
+                [kar_nik, req.params.id]
             )
             if (rows[0]?.sisa_cuti <= 0) {
                 return error(res, 'Saldo cuti tidak mencukupi', 400)
             }
         }
 
+        const tabel = await cariTabelNomor(req.params.id)
+
+        if (!tabel) {
+            return error(res, 'Data izin tidak ditemukan', 404)
+        }
+
+        const kolomKeterangan = tabel === TABEL_TAMPUNG ? 'Keterangan' : 'keterangan'
+
         await pool.query(
-            'UPDATE tijin SET kar_nik=?, tanggal=?, alasan=?, keterangan=?, ij_foto=?, ij_shift=? WHERE ij_nomor=?',
+            `UPDATE ${tabel} SET kar_nik=?, tanggal=?, alasan=?, ${kolomKeterangan}=?, ij_foto=?, ij_shift=? WHERE ij_nomor=?`,
             [kar_nik, tanggal, alasan, keterangan, ij_foto || null, ij_shift || 0, req.params.id]
         )
 
-        const [rows] = await pool.query('SELECT * FROM tijin WHERE ij_nomor = ?', [req.params.id])
+        const [rows] = await pool.query(
+            `SELECT ${kolomIzin(tabel)} FROM ${tabel} WHERE ij_nomor = ?`,
+            [req.params.id]
+        )
         success(res, rows[0], 'Data izin berhasil diupdate')
 
     } catch (err) {
@@ -356,12 +441,17 @@ export const updateIzin = async (req, res, next) => {
  */
 export const deleteIzin = async (req, res, next) => {
     try {
-        const [existing] = await pool.query('SELECT * FROM tijin WHERE ij_nomor = ?', [req.params.id])
-        if (existing.length === 0) {
+        const tabel = await cariTabelNomor(req.params.id)
+
+        if (!tabel) {
             return error(res, 'Data izin tidak ditemukan', 404)
         }
 
-        await pool.query('DELETE FROM tijin WHERE ij_nomor = ?', [req.params.id])
+        if (tabel === TABEL_IZIN) {
+            await pool.query('DELETE FROM tijintampung WHERE ij_nomor_tujuan = ?', [req.params.id])
+        }
+
+        await pool.query(`DELETE FROM ${tabel} WHERE ij_nomor = ?`, [req.params.id])
         success(res, null, 'Data izin berhasil dihapus')
 
     } catch (err) {
@@ -430,36 +520,36 @@ export const createIzinBatch = async (req, res, next) => {
 
         await conn.beginTransaction()
 
+        const tabel = tabelUntuk(alasan)
         const results = []
         for (let i = 0; i < tanggal_list.length; i++) {
             const tanggal = tanggal_list[i]
-            const d = new Date(tanggal)
-            const yymm = d.getFullYear().toString().slice(2) + String(d.getMonth() + 1).padStart(2, '0')
-            const prefix = `IJN.${yymm}.`
+            const ij_nomor = await nomorBerikutnya(conn, alasan, tanggal)
 
-            const [maxRows] = await conn.query(
-                'SELECT MAX(ij_nomor) AS maxNomor FROM tijin WHERE ij_nomor LIKE ?',
-                [`${prefix}%`]
-            )
-
-            let nextNum = 1
-            if (maxRows[0]?.maxNomor) {
-                const parts = maxRows[0].maxNomor.split('.')
-                nextNum = parseInt(parts[2]) + 1
+            if (tabel === TABEL_TAMPUNG) {
+                await conn.query(
+                    'INSERT INTO tijintampung (ij_nomor, kar_nik, tanggal, alasan, Keterangan, ij_foto, ij_status) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [ij_nomor, kar_nik, tanggal, alasan, keterangan, foto || null, 'PENDING']
+                )
+            } else {
+                await conn.query(
+                    'INSERT INTO tijin (ij_nomor, kar_nik, tanggal, alasan, keterangan, ij_foto) VALUES (?, ?, ?, ?, ?, ?)',
+                    [ij_nomor, kar_nik, tanggal, alasan, keterangan, foto || null]
+                )
             }
-
-            const ij_nomor = `${prefix}${String(nextNum).padStart(4, '0')}`
-
-            await conn.query(
-                'INSERT INTO tijin (ij_nomor, kar_nik, tanggal, alasan, keterangan, ij_foto) VALUES (?, ?, ?, ?, ?, ?)',
-                [ij_nomor, kar_nik, tanggal, alasan, keterangan, foto || null]
-            )
 
             results.push({ ij_nomor, tanggal })
         }
 
         await conn.commit()
-        success(res, results, `Berhasil menyimpan ${tanggal_list.length} data izin`, 201)
+        success(
+            res,
+            results,
+            tabel === TABEL_TAMPUNG
+                ? `Berhasil menyimpan ${tanggal_list.length} data izin masuk, menunggu persetujuan`
+                : `Berhasil menyimpan ${tanggal_list.length} data izin`,
+            201
+        )
 
     } catch (err) {
         await conn.rollback()

@@ -27,6 +27,7 @@ function openPreview(row: Record<string, any>) {
       // file (tijin.ij_foto); tidak di-sort/di-filter.
       { key: 'foto', label: 'Foto', type: 'image', sortable: false, filterable: false },
       { key: 'Nomor', label: 'Nomor' },
+      { key: 'Status', label: 'Status' },
       { key: 'Tanggal', label: 'Tanggal', type: 'date' },
       { key: 'NIK', label: 'NIK' },
       { key: 'Nama', label: 'Nama' },
