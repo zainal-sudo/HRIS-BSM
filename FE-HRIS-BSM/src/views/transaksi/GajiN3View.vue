@@ -39,6 +39,11 @@ import {
 interface RowGajiN3 {
   nik: string;
   nama: string;
+  ktp: string;
+  jmlanak: number;
+  status: string;
+  pengecualian: number;
+  jmlabsensi: number;
   jabatan: string;
   departemen: string;
   unit: string;
@@ -289,6 +294,11 @@ function barisDariMaster(d: any): RowGajiN3 {
   const r: RowGajiN3 = {
     nik: d.nik,
     nama: d.nama,
+    ktp: (d.ktp || "").trim(),
+    jmlanak: num(d.jmlanak),
+    status: d.status || "",
+    pengecualian: num(d.pengecualian),
+    jmlabsensi: num(d.jmlabsensi),
     jabatan: d.jabatan || "",
     departemen: d.departemen || "",
     unit: d.unit || "",
@@ -327,7 +337,7 @@ async function muatKaryawan() {
   loading.value = true;
   try {
     const { data } = await api.get("/gaji-n3/karyawan", {
-      params: { end_date: filters.end_date },
+      params: { start_date: filters.start_date, end_date: filters.end_date },
     });
     const list: any[] = data.data || [];
     rows.value = list.map(barisDariMaster);
@@ -370,6 +380,7 @@ async function tarikAbsensi() {
       r.terlambat = num(a.terlambat);
       r.potonghari = num(a.potonghari);
       r.poin = num(a.poin);
+      if (a.jmlabsensi !== undefined) r.jmlabsensi = num(a.jmlabsensi);
       recalc(r);
       cocok += 1;
     }
@@ -403,6 +414,11 @@ async function muatTersimpan() {
       const r: RowGajiN3 = {
         nik: d.nik,
         nama: d.nama,
+        ktp: (d.ktp || "").trim(),
+        jmlanak: num(d.jmlanak),
+        status: d.status || "",
+        pengecualian: num(d.pengecualian),
+        jmlabsensi: num(d.jmlabsensi),
         jabatan: d.jabatan || "",
         departemen: d.departemen || "",
         unit: d.unit || "",
@@ -522,7 +538,7 @@ async function simpan() {
 async function exportExcel() {
   if (sortedRows.value.length === 0) return;
   const columns = [
-    "NIK", "Nama", "Jabatan", "Departemen", "Unit", "Gaji Pokok", "Tunj. Jabatan",
+    "NIK", "Nama", "KTP", "Jml Anak", "Status", "Jml Absensi", "Jabatan", "Departemen", "Unit", "Gaji Pokok", "Tunj. Jabatan",
     "Tunj. Kompetensi", "Tunj. Makan", "Tunj. Transport", "Poin", "Lembur",
     "BPJS", "BPJS TK", "Koperasi", "Tidak Masuk", "Terlambat", "Punishment", "Pot. Hari", "Pot. Hari Kerja (Rp)",
     "Angsuran", "PPh21", "Koreksi Bln Lalu", "Simpanan Pokok", "Sisa Angsuran", "Total Potongan",
@@ -532,7 +548,7 @@ async function exportExcel() {
     await exportRowsToXlsx(
       columns.map((label) => ({ label })),
       sortedRows.value.map((r) => [
-        r.nik, r.nama, r.jabatan, r.departemen, r.unit, num(r.gapok), num(r.tjabatan),
+        r.nik, r.nama, r.ktp, num(r.jmlanak), r.status, num(r.jmlabsensi), r.jabatan, r.departemen, r.unit, num(r.gapok), num(r.tjabatan),
         num(r.tkompetensi), num(r.tmakan), num(r.transport), num(r.poin), num(r.lembur),
         num(r.bpjs), num(r.bpjstk), num(r.koperasi), num(r.tidakmasuk), num(r.terlambat), num(r.potTerlambat),
         num(r.potonghari), num(r.potHarikerja), num(r.angsuran), num(r.pph21), num(r.koreksi), num(r.simpananpokok),
@@ -775,6 +791,10 @@ async function kirimEmailSemua() {
 const lockedColumns = [
   { key: "nik", label: "NIK", width: "100px", align: "" },
   { key: "nama", label: "Nama", width: "170px", align: "" },
+  { key: "ktp", label: "KTP", width: "120px", align: "" },
+  { key: "jmlanak", label: "Jml Anak", width: "80px", align: "c" },
+  { key: "status", label: "Status", width: "100px", align: "" },
+  { key: "jmlabsensi", label: "Jml Absensi", width: "95px", align: "c" },
   { key: "jabatan", label: "Jabatan", width: "120px", align: "" },
   { key: "departemen", label: "Departemen", width: "100px", align: "" },
   { key: "unit", label: "Unit", width: "110px", align: "" },
@@ -974,10 +994,10 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-if="loading">
-              <td :colspan="30" class="row-empty">Memuat data...</td>
+              <td :colspan="34" class="row-empty">Memuat data...</td>
             </tr>
             <tr v-else-if="rows.length === 0">
-              <td :colspan="30" class="row-empty">
+              <td :colspan="34" class="row-empty">
                 Belum ada data. Klik "Muat Karyawan" atau "Muat Tersimpan" untuk periode ini.
               </td>
             </tr>
@@ -991,6 +1011,10 @@ onMounted(() => {
               <td class="c frozen frozen-1">{{ i + 1 }}</td>
               <td class="frozen frozen-2">{{ r.nik }}</td>
               <td :title="r.nama" class="frozen frozen-3">{{ r.nama }}</td>
+              <td>{{ r.ktp || "-" }}</td>
+              <td class="c">{{ r.jmlanak }}</td>
+              <td>{{ r.status || "-" }}</td>
+              <td class="c" :class="{ 'cell-danger': r.pengecualian === 0 && num(r.jmlabsensi) === 0 }" :title="r.pengecualian === 0 && num(r.jmlabsensi) === 0 ? 'Karyawan wajib absen namun tidak memiliki data absensi pada periode ini' : ''">{{ r.jmlabsensi }}</td>
               <td :title="r.jabatan">{{ r.jabatan }}</td>
               <td :title="r.departemen">{{ r.departemen || "-" }}</td>
               <td>{{ r.unit || "-" }}</td>
@@ -1026,7 +1050,7 @@ onMounted(() => {
           </tbody>
           <tfoot v-if="rows.length > 0">
             <tr>
-              <td colspan="6" class="r strong frozen frozen-1">TOTAL</td>
+              <td colspan="10" class="r strong frozen frozen-1">TOTAL</td>
               <td class="r strong">{{ fmt(total.gapok) }}</td>
               <td class="r strong">{{ fmt(total.tmakan) }}</td>
               <td class="r strong">{{ fmt(total.transport) }}</td>
@@ -1461,6 +1485,7 @@ th.sorted .th-sort {
 .c { text-align: center; }
 .r { text-align: right; }
 .strong { font-weight: 800; }
+.cell-danger { background: #fee2e2 !important; color: #b91c1c !important; font-weight: 700; }
 .row-empty {
   text-align: center;
   color: #8a94a3;

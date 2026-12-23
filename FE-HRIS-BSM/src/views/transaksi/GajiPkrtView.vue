@@ -44,6 +44,11 @@ import {
 interface RowGajiPkrt {
   nik: string;
   nama: string;
+  ktp: string;
+  jmlanak: number;
+  status: string;
+  pengecualian: number;
+  jmlabsensi: number;
   jabatan: string;
   unit: string;
   rekening: string;
@@ -353,6 +358,11 @@ function barisDari(d: any): RowGajiPkrt {
   const r: RowGajiPkrt = {
     nik: String(d.nik),
     nama: d.nama,
+    ktp: (d.ktp || "").trim(),
+    jmlanak: num(d.jmlanak),
+    status: d.status || "",
+    pengecualian: num(d.pengecualian),
+    jmlabsensi: num(d.jmlabsensi),
     jabatan: d.jabatan || "",
     unit: d.unit || "",
     rekening: (d.rekening || "").trim(),
@@ -390,7 +400,7 @@ async function muatKaryawan() {
   loading.value = true;
   try {
     const { data } = await api.get("/gaji-pkrt/karyawan", {
-      params: { end_date: filters.end_date },
+      params: { start_date: filters.start_date, end_date: filters.end_date },
     });
     const list: any[] = data.data || [];
     rows.value = list.map(barisDari);
@@ -435,6 +445,7 @@ async function tarikAbsensi() {
       if (!r) continue;
       r.poin = num(a.poin);
       r.haripotong = num(a.potonghari);
+      if (a.jmlabsensi !== undefined) r.jmlabsensi = num(a.jmlabsensi);
       recalc(r);
       cocok += 1;
     }
@@ -553,7 +564,7 @@ async function simpan() {
 async function exportExcel() {
   if (sortedRows.value.length === 0) return;
   const columns = [
-    "NIK", "Nama", "Jabatan", "Unit", "Gapok", "Tunj. Jabatan",
+    "NIK", "Nama", "KTP", "Jml Anak", "Status", "Jml Absensi", "Jabatan", "Unit", "Gapok", "Tunj. Jabatan",
     "Tunj. Kompetensi", "Tunj. Makan", "THP", "Poin", "Lembur",
     "Hari Insentif", "Insentif", "PPh21", "Koreksi Bln Lalu", "BPJS Kesehatan", "BPJS TK",
     "Simpanan Koperasi", "Cicilan", "Angsuran", "Simpanan Pokok", "Hari Potong",
@@ -563,7 +574,7 @@ async function exportExcel() {
     await exportRowsToXlsx(
       columns.map((label) => ({ label })),
       sortedRows.value.map((r) => [
-        r.nik, r.nama, r.jabatan, r.unit, num(r.gapok), num(r.tjabatan),
+        r.nik, r.nama, r.ktp, num(r.jmlanak), r.status, num(r.jmlabsensi), r.jabatan, r.unit, num(r.gapok), num(r.tjabatan),
         num(r.tkompetensi), num(r.tmakan), num(r.thp), num(r.poin), num(r.lembur),
         num(r.hariinsentif), num(r.insentif), num(r.pph21), num(r.koreksi), num(r.bpjskesehatan),
         num(r.bpjstk), num(r.simpankoperasi), num(r.cicilan), num(r.angsuran),
@@ -817,6 +828,10 @@ interface Kolom {
 const infoColumns = [
   { key: "nik", label: "NIK", width: "100px", align: "" },
   { key: "nama", label: "Nama", width: "170px", align: "" },
+  { key: "ktp", label: "KTP", width: "120px", align: "" },
+  { key: "jmlanak", label: "Jml Anak", width: "80px", align: "c" },
+  { key: "status", label: "Status", width: "100px", align: "" },
+  { key: "jmlabsensi", label: "Jml Absensi", width: "95px", align: "c" },
   { key: "jabatan", label: "Jabatan", width: "130px", align: "" },
   { key: "tjabatan", label: "Tunj. Jabatan", width: "100px", align: "r" },
   { key: "tkompetensi", label: "Tunj. Kompetensi", width: "115px", align: "r" },
@@ -1005,10 +1020,10 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-if="loading">
-              <td :colspan="25" class="row-empty">Memuat data...</td>
+              <td :colspan="29" class="row-empty">Memuat data...</td>
             </tr>
             <tr v-else-if="rows.length === 0">
-              <td :colspan="25" class="row-empty">
+              <td :colspan="29" class="row-empty">
                 Belum ada data. Klik <b>Muat Karyawan</b> untuk memuat master, atau
                 <b>Muat Tersimpan</b> untuk membuka periode {{ periodeLabel }}.
               </td>
@@ -1023,6 +1038,10 @@ onMounted(() => {
               <td class="c frozen frozen-1">{{ i + 1 }}</td>
               <td class="frozen frozen-2">{{ r.nik }}</td>
               <td :title="r.nama" class="frozen frozen-3">{{ r.nama }}</td>
+              <td>{{ r.ktp || "-" }}</td>
+              <td class="c">{{ r.jmlanak }}</td>
+              <td>{{ r.status || "-" }}</td>
+              <td class="c" :class="{ 'cell-danger': r.pengecualian === 0 && num(r.jmlabsensi) === 0 }" :title="r.pengecualian === 0 && num(r.jmlabsensi) === 0 ? 'Karyawan wajib absen namun tidak memiliki data absensi pada periode ini' : ''">{{ r.jmlabsensi }}</td>
               <td :title="r.jabatan">{{ r.jabatan || "-" }}</td>
               <td class="r">{{ fmt(r.tjabatan) }}</td>
               <td class="r">{{ fmt(r.tkompetensi) }}</td>
@@ -1108,7 +1127,7 @@ onMounted(() => {
           </tbody>
           <tfoot v-if="rows.length > 0">
             <tr>
-              <td colspan="4" class="r strong frozen frozen-1">TOTAL</td>
+              <td colspan="8" class="r strong frozen frozen-1">TOTAL</td>
               <td class="r strong">{{ fmt(total.tjabatan) }}</td>
               <td class="r strong">{{ fmt(total.tkompetensi) }}</td>
               <td class="r strong">{{ fmt(total.tmakan) }}</td>
@@ -1586,6 +1605,7 @@ th.sorted .th-sort {
 .c { text-align: center; }
 .r { text-align: right; }
 .strong { font-weight: 800; }
+.cell-danger { background: #fee2e2 !important; color: #b91c1c !important; font-weight: 700; }
 .row-empty {
   text-align: center;
   color: #8a94a3;

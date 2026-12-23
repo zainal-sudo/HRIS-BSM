@@ -7,7 +7,8 @@ import {
     hitungGajiPkrt,
     num,
 } from '../helpers/pkrt.js'
-import { syncPotonganGaji } from '../helpers/koperasi.js'
+import { normalizeNik, syncPotonganGaji } from '../helpers/koperasi.js'
+import { getJumlahAbsensiByNik, rentangCutoffGaji } from '../helpers/dataPribadi.js'
 
 /**
  * PROSES GAJI PKRT
@@ -33,6 +34,10 @@ import { syncPotonganGaji } from '../helpers/koperasi.js'
 const SELECT_KARYAWAN = `
         k.kar_nik AS nik,
         k.kar_nama AS nama,
+        COALESCE(k.kar_nik_ktp, '') AS ktp,
+        COALESCE(k.kar_anak, 0) AS jmlanak,
+        COALESCE(k.kar_status, '') AS status,
+        COALESCE(k.kar_pengecualian, 0) AS pengecualian,
         COALESCE(j.nm_jabat, '') AS jabatan,
         COALESCE(u.nm_unit, '') AS unit,
         COALESCE(k.kar_no_rekening, '') AS rekening,
@@ -105,6 +110,7 @@ function cekPeriode(periode, tahun, res) {
 export const getKaryawanPkrt = async (req, res, next) => {
     try {
         // Batasi ke karyawan yang sudah masuk pada periode gaji (cutoff).
+        const startDate = String(req.query.start_date || '').trim()
         const endDate = String(req.query.end_date || '').trim()
         const params = []
         let filterMasuk = ''
@@ -115,6 +121,9 @@ export const getKaryawanPkrt = async (req, res, next) => {
             filterMasuk = 'AND (k.kar_tgl_masuk IS NULL OR k.kar_tgl_masuk <= ?)'
             params.push(endDate)
         }
+        const hitungAbsensi = !!startDate && !!endDate
+            && /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+            && startDate <= endDate
 
         const [rows] = await pool.query(
             `SELECT ${SELECT_KARYAWAN}
@@ -130,7 +139,17 @@ export const getKaryawanPkrt = async (req, res, next) => {
             params
         )
 
-        const data = rows.map((r) => lengkapkan({ ...r, poin: 0, hariinsentif: 0, haripotong: 0 }))
+        const absensiMap = hitungAbsensi
+            ? await getJumlahAbsensiByNik(pool, rows.map((r) => r.nik), startDate, endDate)
+            : new Map()
+        const data = rows.map((r) => lengkapkan({
+            ...r,
+            poin: 0,
+            hariinsentif: 0,
+            haripotong: 0,
+            pengecualian: num(r.pengecualian) === 1 ? 1 : 0,
+            jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
+        }))
 
         success(res, data, `${data.length} karyawan aktif unit PKRT dimuat`)
 
@@ -178,6 +197,8 @@ const [nikRows] = await pool.query(
         const semua = (Array.isArray(result?.[0]) ? result[0] : (Array.isArray(result) ? result : []))
             .filter((r) => r && nikPkrt.has(String(r.Nik).trim()))
 
+        const absensiMap = await getJumlahAbsensiByNik(pool, [...nikPkrt], startDate, endDate)
+
         const rows = semua.map((r) => ({
             nik: String(r.Nik).trim(),
             nama: r.Nama || '',
@@ -188,6 +209,7 @@ const [nikRows] = await pool.query(
             tidakmasuk: num(r.CutiTahunan) + num(r.Sakit) + num(r.CutiKhusus),
             potonghari: num(r.Potong_Gaji),
             poin: num(r.TotalPoinLembur),
+            jmlabsensi: absensiMap.get(normalizeNik(r.Nik)) ?? 0,
             keterangan: r.Keterangan || '',
         }))
 
@@ -223,6 +245,10 @@ export const getGajiPkrt = async (req, res, next) => {
             `SELECT
         g.gb_nik AS nik,
         g.gb_nama AS nama,
+        COALESCE(k.kar_nik_ktp, '') AS ktp,
+        COALESCE(k.kar_anak, 0) AS jmlanak,
+        COALESCE(k.kar_status, '') AS status,
+        COALESCE(k.kar_pengecualian, 0) AS pengecualian,
         COALESCE(g.gb_jabatan, j.nm_jabat, '') AS jabatan,
         COALESCE(g.gb_unit, u.nm_unit, '') AS unit,
         COALESCE(g.gb_rekening, k.kar_no_rekening, '') AS rekening,
@@ -253,7 +279,13 @@ export const getGajiPkrt = async (req, res, next) => {
             [periode, tahun]
         )
 
-        const data = rows.map((r) => lengkapkan(r))
+        const { startDate, endDate } = rentangCutoffGaji(periode, tahun)
+        const absensiMap = await getJumlahAbsensiByNik(pool, rows.map((r) => r.nik), startDate, endDate)
+        const data = rows.map((r) => lengkapkan({
+            ...r,
+            pengecualian: num(r.pengecualian) === 1 ? 1 : 0,
+            jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
+        }))
 
         success(res, {
             periode,

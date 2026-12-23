@@ -1,6 +1,8 @@
 import pool from '../config/database.js'
 import { success, error } from '../helpers/response.js'
 import { smtpTransporter, kirimSlipPdf } from '../helpers/smtp.js'
+import { normalizeNik } from '../helpers/koperasi.js'
+import { getJumlahAbsensiByNik, rentangCutoffGaji } from '../helpers/dataPribadi.js'
 
 /**
  * PROSES GAJI ROTI
@@ -63,6 +65,7 @@ export const getKaryawanRoti = async (req, res, next) => {
         // Batasi ke karyawan yang sudah masuk pada periode gaji (cutoff).
         // Karyawan baru yang tgl masuk-nya setelah tanggal akhir cutoff
         // belum boleh ikut proses gaji periode ini.
+        const startDate = String(req.query.start_date || '').trim()
         const endDate = String(req.query.end_date || '').trim()
         const params = []
         let filterMasuk = ''
@@ -73,11 +76,18 @@ export const getKaryawanRoti = async (req, res, next) => {
             filterMasuk = 'AND (k.kar_tgl_masuk IS NULL OR k.kar_tgl_masuk <= ?)'
             params.push(endDate)
         }
+        const hitungAbsensi = !!startDate && !!endDate
+            && /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+            && startDate <= endDate
 
         const [rows] = await pool.query(
             `SELECT
         k.kar_nik AS nik,
         k.kar_nama AS nama,
+        COALESCE(k.kar_nik_ktp, '') AS ktp,
+        COALESCE(k.kar_anak, 0) AS jmlanak,
+        COALESCE(k.kar_status, '') AS status,
+        COALESCE(k.kar_pengecualian, 0) AS pengecualian,
         j.nm_jabat AS jabatan,
         u.nm_unit AS unit,
         COALESCE(k.kar_gaji_pokok, 0) AS gapok,
@@ -95,7 +105,16 @@ export const getKaryawanRoti = async (req, res, next) => {
             params
         )
 
-        success(res, rows, `${rows.length} karyawan aktif unit RotiQ dimuat`)
+        const absensiMap = hitungAbsensi
+            ? await getJumlahAbsensiByNik(pool, rows.map((r) => r.nik), startDate, endDate)
+            : new Map()
+        const data = rows.map((r) => ({
+            ...r,
+            pengecualian: num(r.pengecualian) === 1 ? 1 : 0,
+            jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
+        }))
+
+        success(res, data, `${data.length} karyawan aktif unit RotiQ dimuat`)
 
     } catch (err) {
         next(err)
@@ -137,6 +156,8 @@ export const getAbsensiRoti = async (req, res, next) => {
         const allRows = (Array.isArray(result?.[0]) ? result[0] : (Array.isArray(result) ? result : []))
             .filter((r) => r && nikRoti.has(String(r.Nik).trim()))
 
+        const absensiMap = await getJumlahAbsensiByNik(pool, [...nikRoti], startDate, endDate)
+
         const data = allRows.map((r) => ({
             nik: r.Nik,
             nama: r.Nama,
@@ -147,6 +168,7 @@ export const getAbsensiRoti = async (req, res, next) => {
             terlambat: num(r.Terlambat),
             potonggaji: num(r.Potong_Gaji),
             jamlembur: timeToHours(r.TotalJamLembur),
+            jmlabsensi: absensiMap.get(normalizeNik(r.Nik)) ?? 0,
             keterangan: r.Keterangan || '',
         }))
 
@@ -177,6 +199,10 @@ export const getGajiRoti = async (req, res, next) => {
             `SELECT
         g.gb_nik AS nik,
         g.gb_nama AS nama,
+        COALESCE(k.kar_nik_ktp, '') AS ktp,
+        COALESCE(k.kar_anak, 0) AS jmlanak,
+        COALESCE(k.kar_status, '') AS status,
+        COALESCE(k.kar_pengecualian, 0) AS pengecualian,
         COALESCE(g.gb_jabatan, j.nm_jabat, '') AS jabatan,
         COALESCE(u.nm_unit, '') AS unit,
         COALESCE(g.gb_hari, 0) AS hari,
@@ -200,7 +226,14 @@ export const getGajiRoti = async (req, res, next) => {
             [periode, tahun]
         )
 
-        const data = rows.map((r) => ({ ...r, total: hitungTotal(r) }))
+        const { startDate, endDate } = rentangCutoffGaji(periode, tahun)
+        const absensiMap = await getJumlahAbsensiByNik(pool, rows.map((r) => r.nik), startDate, endDate)
+        const data = rows.map((r) => ({
+            ...r,
+            pengecualian: num(r.pengecualian) === 1 ? 1 : 0,
+            jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
+            total: hitungTotal(r),
+        }))
 
         success(res, {
             periode,

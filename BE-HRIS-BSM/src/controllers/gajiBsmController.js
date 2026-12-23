@@ -3,6 +3,7 @@ import poolUtama from '../config/database.js'
 import { success, error } from '../helpers/response.js'
 import { kirimSlipPdf, smtpTransporter } from '../helpers/smtp.js'
 import { getKoperasiByNik, normalizeNik, syncPotonganGaji } from '../helpers/koperasi.js'
+import { getDataPribadiByNik, getJumlahAbsensiByNik, rentangCutoffGaji } from '../helpers/dataPribadi.js'
 
 /** Unit payroll BSM: PT Bumi Sarana Maju + BSM Olshop (buang Rotiq, Entri, dll) */
 const FILTER_UNIT_BSM = "(p.pab_nama LIKE 'PT Bumi Sarana Maju%' OR p.pab_nama = 'BSM Olshop')"
@@ -78,6 +79,7 @@ export function hitungGajiBsm(r) {
 export const getKaryawanBsm = async (req, res, next) => {
     try {
         // Batasi ke karyawan yang sudah masuk pada periode gaji (cutoff).
+        const startDate = String(req.query.start_date || '').trim()
         const endDate = String(req.query.end_date || '').trim()
         const params = []
         let filterMasuk = ''
@@ -88,6 +90,9 @@ export const getKaryawanBsm = async (req, res, next) => {
             filterMasuk = 'AND (k.kar_tgl_masuk IS NULL OR k.kar_tgl_masuk <= ?)'
             params.push(endDate)
         }
+        const hitungAbsensi = !!startDate && !!endDate
+            && /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+            && startDate <= endDate
 
         const [rows] = await poolBsm.queryWithRetry(
             `SELECT
@@ -124,10 +129,20 @@ export const getKaryawanBsm = async (req, res, next) => {
         // Link koperasi: angsuran diambil dari cicilan bulanan bila sisa
         // hutang anggota masih ada (cicilan dibatasi sisa hutang).
         const koperasiMap = await getKoperasiByNik(poolUtama, rows.map((r) => r.nik))
+        const pribadiMap = await getDataPribadiByNik(poolUtama, rows.map((r) => r.nik))
+        const absensiMap = hitungAbsensi
+            ? await getJumlahAbsensiByNik(poolUtama, rows.map((r) => r.nik), startDate, endDate)
+            : new Map()
         const data = rows.map((r) => {
             const kop = koperasiMap.get(normalizeNik(r.nik))
+            const prib = pribadiMap.get(normalizeNik(r.nik))
             return {
                 ...r,
+                ktp: prib?.ktp ?? '',
+                jmlanak: prib?.jmlanak ?? 0,
+                status: prib?.status ?? '',
+                pengecualian: prib?.pengecualian ?? 0,
+                jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
                 cicilan: kop?.cicilan ?? 0,
                 simpananpokok: kop?.simpanan ?? 0,
                 sisaangsuran: kop?.hutang ?? 0,
@@ -195,7 +210,21 @@ export const getGajiBsm = async (req, res, next) => {
             [periode, tahun]
         )
 
-        const data = rows.map((r) => ({ ...r, ...hitungGajiBsm(r) }))
+        const pribadiMap = await getDataPribadiByNik(poolUtama, rows.map((r) => r.nik))
+        const { startDate, endDate } = rentangCutoffGaji(periode, tahun)
+        const absensiMap = await getJumlahAbsensiByNik(poolUtama, rows.map((r) => r.nik), startDate, endDate)
+        const data = rows.map((r) => {
+            const prib = pribadiMap.get(normalizeNik(r.nik))
+            return {
+                ...r,
+                ktp: prib?.ktp ?? '',
+                jmlanak: prib?.jmlanak ?? 0,
+                status: prib?.status ?? '',
+                pengecualian: prib?.pengecualian ?? 0,
+                jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
+                ...hitungGajiBsm(r),
+            }
+        })
 
         success(res, {
             periode,
@@ -260,6 +289,8 @@ export const getAbsensiBsm = async (req, res, next) => {
         const semua = (Array.isArray(result?.[0]) ? result[0] : (Array.isArray(result) ? result : []))
             .filter((r) => r && nikBsm.has(String(r.Nik).trim()))
 
+        const absensiMap = await getJumlahAbsensiByNik(poolUtama, [...nikBsm], startDate, endDate)
+
         const rows = semua.map((r) => {
             const tidakMasuk = num(r.CutiTahunan) + num(r.Sakit) + num(r.CutiKhusus)
             return {
@@ -272,6 +303,7 @@ export const getAbsensiBsm = async (req, res, next) => {
                 terlambat: num(r.Terlambat),
                 tidakmasuk: tidakMasuk,
                 potonghari: num(r.Potong_Gaji),
+                jmlabsensi: absensiMap.get(normalizeNik(r.Nik)) ?? 0,
                 keterangan: r.Keterangan || '',
             }
         })

@@ -3,6 +3,7 @@ import poolUtama from '../config/database.js'
 import { success, error } from '../helpers/response.js'
 import { kirimSlipPdf, smtpTransporter } from '../helpers/smtp.js'
 import { getKoperasiByNik, normalizeNik, syncPotonganGaji } from '../helpers/koperasi.js'
+import { getDataPribadiByNik, getJumlahAbsensiByNik, rentangCutoffGaji } from '../helpers/dataPribadi.js'
 
 /**
  * PROSES GAJI N3 (PT Entri Jaya Makmur, unit 6)
@@ -78,6 +79,7 @@ export function hitungGajiN3(r) {
 export const getKaryawanN3 = async (req, res, next) => {
     try {
         // Batasi ke karyawan yang sudah masuk pada periode gaji (cutoff).
+        const startDate = String(req.query.start_date || '').trim()
         const endDate = String(req.query.end_date || '').trim()
         const params = []
         let filterMasuk = ''
@@ -88,6 +90,9 @@ export const getKaryawanN3 = async (req, res, next) => {
             filterMasuk = 'AND (k.kar_tgl_masuk IS NULL OR k.kar_tgl_masuk <= ?)'
             params.push(endDate)
         }
+        const hitungAbsensi = !!startDate && !!endDate
+            && /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+            && startDate <= endDate
 
         const [rows] = await poolEntri.queryWithRetry(
             `SELECT
@@ -123,10 +128,20 @@ export const getKaryawanN3 = async (req, res, next) => {
         // Link koperasi: angsuran diambil dari cicilan bulanan bila sisa
         // hutang anggota masih ada (cicilan dibatasi sisa hutang).
         const koperasiMap = await getKoperasiByNik(poolUtama, rows.map((r) => r.nik))
+        const pribadiMap = await getDataPribadiByNik(poolUtama, rows.map((r) => r.nik))
+        const absensiMap = hitungAbsensi
+            ? await getJumlahAbsensiByNik(poolUtama, rows.map((r) => r.nik), startDate, endDate)
+            : new Map()
         const data = rows.map((r) => {
             const kop = koperasiMap.get(normalizeNik(r.nik))
+            const prib = pribadiMap.get(normalizeNik(r.nik))
             return {
                 ...r,
+                ktp: prib?.ktp ?? '',
+                jmlanak: prib?.jmlanak ?? 0,
+                status: prib?.status ?? '',
+                pengecualian: prib?.pengecualian ?? 0,
+                jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
                 cicilan: kop?.cicilan ?? 0,
                 simpananpokok: kop?.simpanan ?? 0,
                 sisaangsuran: kop?.hutang ?? 0,
@@ -177,6 +192,8 @@ export const getAbsensiN3 = async (req, res, next) => {
         const semua = (Array.isArray(result?.[0]) ? result[0] : (Array.isArray(result) ? result : []))
             .filter((r) => r && nikN3.has(String(r.Nik).trim()))
 
+        const absensiMap = await getJumlahAbsensiByNik(poolUtama, [...nikN3], startDate, endDate)
+
         const rows = semua.map((r) => {
             const tidakMasuk = num(r.CutiTahunan) + num(r.Sakit) + num(r.CutiKhusus)
             return {
@@ -190,6 +207,7 @@ export const getAbsensiN3 = async (req, res, next) => {
                 tidakmasuk: tidakMasuk,
                 potonghari: num(r.Potong_Gaji),
                 poin: num(r.TotalPoinLembur),
+                jmlabsensi: absensiMap.get(normalizeNik(r.Nik)) ?? 0,
                 keterangan: r.Keterangan || '',
             }
         })
@@ -262,7 +280,21 @@ export const getGajiN3 = async (req, res, next) => {
             [periode, tahun]
         )
 
-        const hitung = rows.map((r) => ({ ...r, ...hitungGajiN3(r) }))
+        const pribadiMap = await getDataPribadiByNik(poolUtama, rows.map((r) => r.nik))
+        const { startDate, endDate } = rentangCutoffGaji(periode, tahun)
+        const absensiMap = await getJumlahAbsensiByNik(poolUtama, rows.map((r) => r.nik), startDate, endDate)
+        const hitung = rows.map((r) => {
+            const prib = pribadiMap.get(normalizeNik(r.nik))
+            return {
+                ...r,
+                ktp: prib?.ktp ?? '',
+                jmlanak: prib?.jmlanak ?? 0,
+                status: prib?.status ?? '',
+                pengecualian: prib?.pengecualian ?? 0,
+                jmlabsensi: absensiMap.get(normalizeNik(r.nik)) ?? 0,
+                ...hitungGajiN3(r),
+            }
+        })
 
         success(res, {
             periode,
