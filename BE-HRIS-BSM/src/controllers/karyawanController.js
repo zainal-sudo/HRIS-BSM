@@ -9,6 +9,35 @@ import { syncKaryawanToTarget, syncStatusToTarget, syncRekeningToTarget, syncJab
 // sort, filter teks, filter checklist (IN), dan daftar distinct.
 const DF = (col) => `DATE_FORMAT(${col}, '%Y-%m-%d')`
 
+// Kolom DATE dari mysql2 dikembalikan sebagai objek Date (midnight waktu
+// lokal). Saat di-JSON-kan menjadi UTC, tanggal bisa mundur 1 hari untuk
+// zona waktu positif (mis. WIB). Format ulang ke 'YYYY-MM-DD' berdasarkan
+// komponen tanggal lokal agar tidak bergeser.
+const DATE_ONLY_FIELDS = [
+    'kar_tgl_masuk',
+    'kar_tgl_tetap',
+    'kar_tgllahir',
+    'date_create',
+    'kar_tglawal_kontrak',
+    'kar_tglakhir_kontrak',
+    'kar_tgl_keluar',
+]
+
+function formatDateOnlyFields(row) {
+    for (const field of DATE_ONLY_FIELDS) {
+        const value = row[field]
+        if (value instanceof Date && !isNaN(value.getTime())) {
+            const y = value.getFullYear()
+            const m = String(value.getMonth() + 1).padStart(2, '0')
+            const d = String(value.getDate()).padStart(2, '0')
+            row[field] = `${y}-${m}-${d}`
+        } else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+            row[field] = value.slice(0, 10)
+        }
+    }
+    return row
+}
+
 const BROWSE_COLUMNS = {
     NIK: 'a.kar_nik',
     Nama: 'a.kar_nama',
@@ -210,7 +239,7 @@ export const getKaryawanById = async (req, res, next) => {
             return error(res, 'Karyawan tidak ditemukan', 404)
         }
 
-        success(res, rows[0])
+        success(res, formatDateOnlyFields(rows[0]))
 
     } catch (err) {
         next(err)
