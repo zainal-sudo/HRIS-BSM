@@ -394,8 +394,13 @@ export const getRekapTransferBsm = async (req, res, next) => {
             [periode, tahun]
         )
 
+        const pribadiMap = await getDataPribadiByNik(poolUtama, rows.map((r) => r.nik))
+        const { startDate, endDate } = rentangCutoffGaji(periode, tahun)
+        const absensiMap = await getJumlahAbsensiByNik(poolUtama, rows.map((r) => r.nik), startDate, endDate)
+
         const data = rows.map((r) => {
             const nik = String(r.nik || '').trim()
+            const prib = pribadiMap.get(normalizeNik(nik))
             let totalTransfer
             if (num(r.gapok) <= 1 && nik !== '003') {
                 totalTransfer = 0
@@ -409,6 +414,10 @@ export const getRekapTransferBsm = async (req, res, next) => {
             return {
                 nik,
                 nama: r.nama || '',
+                status: prib?.status ?? '',
+                jmlanak: prib?.jmlanak ?? 0,
+                jmlabsensi: absensiMap.get(normalizeNik(nik)) ?? 0,
+                pengecualian: prib?.pengecualian ?? 0,
                 totalTransfer: Math.round(totalTransfer),
                 rekening: String(r.rekening || '').trim(),
             }

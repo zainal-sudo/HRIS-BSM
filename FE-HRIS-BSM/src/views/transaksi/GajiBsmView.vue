@@ -577,6 +577,10 @@ const rekapLoading = ref<"" | JenisRekap>("");
 interface RowRekapTransfer {
   nik: string;
   nama: string;
+  status: string;
+  jmlanak: number;
+  jmlabsensi: number;
+  pengecualian: number;
   totalTransfer: number;
   rekening: string;
 }
@@ -604,11 +608,23 @@ async function exportRekapTransfer(jenis: JenisRekap) {
     try {
       await exportRowsToXlsx(
         [
+          { label: "NIK", width: 14 },
           { label: "Nama", width: 30 },
+          { label: "Status", width: 14 },
+          { label: "Jml Anak", width: 10 },
+          { label: "Jml Absensi", width: 12 },
           { label: "Total Transfer", width: 16 },
           { label: "Rekening", width: 22 },
         ],
-        rows.map((r) => [r.nama, r.totalTransfer, r.rekening]),
+        rows.map((r) => [
+          r.nik,
+          r.nama,
+          r.status || "-",
+          num(r.jmlanak),
+          num(r.jmlabsensi),
+          r.totalTransfer,
+          r.rekening,
+        ]),
         `${jenis === "bpjs" ? "rekap-bpjs" : "rekap-reguler"}_${filters.tahun}_${String(filters.periode).padStart(2, "0")}`
       );
       toast.success(`${label}: ${rows.length} baris berhasil di-export ke Excel`);
