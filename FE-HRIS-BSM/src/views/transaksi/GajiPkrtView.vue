@@ -567,7 +567,7 @@ async function exportExcel() {
     "NIK", "Nama", "KTP", "Jml Anak", "Status", "Jml Absensi", "Jabatan", "Unit", "Gapok", "Tunj. Jabatan",
     "Tunj. Kompetensi", "Tunj. Makan", "THP", "Poin", "Lembur",
     "Hari Insentif", "Insentif", "PPh21", "Koreksi Bln Lalu", "BPJS Kesehatan", "BPJS TK",
-    "Simpanan Koperasi", "Cicilan", "Angsuran", "Simpanan Pokok", "Hari Potong",
+    "Simpanan Koperasi", "Angsuran", "Sisa Angsuran", "Simpanan Pokok", "Hari Potong",
     "Potong Gaji", "Total Potongan", "Gaji", "Gaji Bulat", "Rekening",
   ];
   try {
@@ -577,7 +577,7 @@ async function exportExcel() {
         r.nik, r.nama, r.ktp, num(r.jmlanak), r.status, num(r.jmlabsensi), r.jabatan, r.unit, num(r.gapok), num(r.tjabatan),
         num(r.tkompetensi), num(r.tmakan), num(r.thp), num(r.poin), num(r.lembur),
         num(r.hariinsentif), num(r.insentif), num(r.pph21), num(r.koreksi), num(r.bpjskesehatan),
-        num(r.bpjstk), num(r.simpankoperasi), num(r.cicilan), num(r.angsuran),
+        num(r.bpjstk), num(r.simpankoperasi), num(r.angsuran), num(r.sisaangsuran),
         num(r.simpananpokok), num(r.haripotong),
         num(r.nominalpotgaji), num(r.potongan), num(r.gaji), num(r.gajibulat), r.rekening,
       ]),

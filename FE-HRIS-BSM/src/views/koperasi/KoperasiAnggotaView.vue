@@ -8,6 +8,7 @@ import KaryawanLookup from "@/components/KaryawanLookup.vue";
 import { api, getErrorMessage } from "@/api/axios";
 import { formatNumber } from "@/utils/format";
 import { nextSort, sortIconName, type SortDir } from "@/utils/table";
+import { exportRowsToXlsx } from "@/utils/excel";
 
 /**
  * Koperasi - Anggota
@@ -388,6 +389,75 @@ async function prosesImport() {
   }
 }
 
+async function exportExcel() {
+  if (rows.value.length === 0) {
+    toast.warning("Tidak ada data untuk di-export");
+    return;
+  }
+  try {
+    const params: Record<string, any> = {
+      q: kataKunci.value.trim(),
+      status: statusFilter.value,
+      limit: 100000,
+    };
+    if (sortBy.value && sortDir.value) {
+      params.sort_by = sortBy.value;
+      params.sort_dir = sortDir.value;
+    }
+    for (const [k, arr] of Object.entries(filterSets)) {
+      if (Array.isArray(arr) && arr.length > 0) params[`filterSet_${k}`] = arr;
+    }
+    const { data } = await api.get("/koperasi/anggota", { params });
+    const allRows: Anggota[] = data.data?.rows || rows.value;
+
+    const cols = [
+      { label: "NIK", width: 15 },
+      { label: "Nama", width: 30 },
+      { label: "Unit", width: 25 },
+      { label: "Jabatan", width: 20 },
+      { label: "Simpanan Pokok", width: 18 },
+      { label: "Sisa Hutang", width: 18 },
+      { label: "Cicilan / Bln", width: 15 },
+      { label: "Status", width: 12 },
+      { label: "Keterangan", width: 30 },
+    ];
+
+    const dataRows = allRows.map((r, i) => [
+      r.nik,
+      r.nama_karyawan || r.nama,
+      r.unit || "",
+      r.jabatan || "",
+      num(r.simpanan),
+      num(r.hutang),
+      num(r.cicilan),
+      num(r.status) === 1 ? "Aktif" : "Nonaktif",
+      r.keterangan || "",
+    ]);
+
+    // Tambah baris total di bawah
+    const totalSimp = allRows.reduce((s, r) => s + num(r.simpanan), 0);
+    const totalHut = allRows.reduce((s, r) => s + num(r.hutang), 0);
+    const totalCic = allRows.reduce((s, r) => s + num(r.cicilan), 0);
+    dataRows.push([
+      "TOTAL SEMUA",
+      "",
+      "",
+      "",
+      totalSimp,
+      totalHut,
+      totalCic,
+      "",
+      "",
+    ]);
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    await exportRowsToXlsx(cols, dataRows, `koperasi-anggota_${todayStr}`);
+    toast.success(`${allRows.length} data anggota koperasi berhasil di-export ke Excel`);
+  } catch (e) {
+    toast.error(getErrorMessage(e, "Gagal export ke Excel"));
+  }
+}
+
 onMounted(() => {
   void muatRingkasan();
   void muatData();
@@ -448,6 +518,9 @@ onMounted(() => {
         </button>
       </div>
       <div class="toolbar-right">
+        <button class="btn" @click="exportExcel">
+          <MsIcon name="download" :size="15" /> Export Excel
+        </button>
         <button class="btn" @click="bukaImport">
           <MsIcon name="upload_file" :size="15" /> Import Excel
         </button>

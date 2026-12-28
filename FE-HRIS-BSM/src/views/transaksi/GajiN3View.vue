@@ -541,7 +541,7 @@ async function exportExcel() {
     "NIK", "Nama", "KTP", "Jml Anak", "Status", "Jml Absensi", "Jabatan", "Departemen", "Unit", "Gaji Pokok", "Tunj. Jabatan",
     "Tunj. Kompetensi", "Tunj. Makan", "Tunj. Transport", "Poin", "Lembur",
     "BPJS", "BPJS TK", "Koperasi", "Tidak Masuk", "Terlambat", "Punishment", "Pot. Hari", "Pot. Hari Kerja (Rp)",
-    "Angsuran", "PPh21", "Koreksi Bln Lalu", "Simpanan Pokok", "Sisa Angsuran", "Total Potongan",
+    "Sisa Angsuran", "PPh21", "Koreksi Bln Lalu", "Simpanan Pokok", "Total Potongan",
     "Total Gaji", "Rekening",
   ];
   try {
@@ -551,8 +551,8 @@ async function exportExcel() {
         r.nik, r.nama, r.ktp, num(r.jmlanak), r.status, num(r.jmlabsensi), r.jabatan, r.departemen, r.unit, num(r.gapok), num(r.tjabatan),
         num(r.tkompetensi), num(r.tmakan), num(r.transport), num(r.poin), num(r.lembur),
         num(r.bpjs), num(r.bpjstk), num(r.koperasi), num(r.tidakmasuk), num(r.terlambat), num(r.potTerlambat),
-        num(r.potonghari), num(r.potHarikerja), num(r.angsuran), num(r.pph21), num(r.koreksi), num(r.simpananpokok),
-        num(r.sisaangsuran), num(r.potongan), num(r.total), r.rekening,
+        num(r.potonghari), num(r.potHarikerja), num(r.sisaangsuran), num(r.pph21), num(r.koreksi), num(r.simpananpokok),
+        num(r.potongan), num(r.total), r.rekening,
       ]),
       `gaji-n3_${filters.tahun}_${String(filters.periode).padStart(2, "0")}`
     );
