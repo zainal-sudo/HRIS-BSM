@@ -551,7 +551,7 @@ async function exportExcel() {
     "BPJS TK", "Koperasi", "Tidak Masuk", "Pot. Tidak Masuk (Rp)",
     "Terlambat", "Pot. Terlambat (Rp)",
     "Potong Hari", "Pot. Hari Kerja (Rp)",
-    "Sisa Angsuran", "PPh21", "Koreksi Bln Lalu", "Total Potongan", "Total Gaji", "Rekening",
+    "Angsuran", "Sisa Angsuran", "PPh21", "Koreksi Bln Lalu", "Total Potongan", "Total Gaji", "Rekening",
   ];
   try {
     await exportRowsToXlsx(
@@ -561,7 +561,7 @@ async function exportExcel() {
         num(r.tabsensi), num(r.potjabatan), num(r.bpjs), num(r.bpjstk), num(r.koperasi),
         num(r.tidakmasuk), num(r.potTidakmasuk),
         num(r.terlambat), num(r.potTerlambat), num(r.potonghari), num(r.potHarikerja),
-        num((r as any).sisaangsuran ?? 0), num(r.pph21),
+        num(r.angsuran), num((r as any).sisaangsuran ?? 0), num(r.pph21),
         num(r.koreksi), num(r.potongan), num(r.total), r.rekening,
       ]),
       `gaji-bsm_${filters.tahun}_${String(filters.periode).padStart(2, "0")}`
