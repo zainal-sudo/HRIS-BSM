@@ -317,7 +317,6 @@ async function renderPdfBlob(r: SlipGajiPkrtItem): Promise<{ blob: Blob; filenam
     baris("BPJS KESEHATAN", fmt(r.bpjskesehatan));
     baris("BPJS KETENAGAKERJAAN", fmt(r.bpjstk));
     baris("SIMPANAN KOPERASI", fmt(r.simpankoperasi));
-    baris("CICILAN", fmt(r.cicilan));
     baris("ANGSURAN", fmt(r.angsuran));
     baris("POTONG GAJI", fmt(x.nominalpotgaji));
     baris("KOREKSI GAJI BLN LALU", fmt(x.koreksi));

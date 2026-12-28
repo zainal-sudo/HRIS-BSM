@@ -245,7 +245,6 @@ function recalc(r: RowGajiPkrt) {
     num(r.bpjskesehatan) +
     num(r.bpjstk) +
     num(r.simpankoperasi) +
-    num(r.cicilan) +
     num(r.angsuran) +
     nominalpotgaji;
   const gaji = thp + lembur + insentif - potongan + num(r.koreksi);
