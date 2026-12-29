@@ -418,6 +418,32 @@ export const simpanGajiN3 = async (req, res, next) => {
             if (connKop) connKop.release()
         }
 
+        // Setelah sinkron koperasi, saldo simpanan & sisa hutang anggota sudah
+        // memuat mutasi periode ini. Segarkan snapshot di tgajibulanan agar
+        // Simpanan Pokok & Sisa Angsuran sama dengan saldo terakhir koperasi
+        // (seperti Proses Gaji PKRT).
+        if (!koperasi?.error) {
+            try {
+                const kopMap = await getKoperasiByNik(poolUtama, isi.map((r) => r.nik))
+                await conn.beginTransaction()
+                for (const r of isi) {
+                    const nik = String(r.nik).trim()
+                    const kop = kopMap.get(normalizeNik(nik))
+                    if (!kop) continue
+                    await conn.query(
+                        `UPDATE tgajibulanan
+                            SET gb_simpananpokok = ?, gb_sisaangsuran = ?
+                          WHERE gb_periode = ? AND gb_tahun = ? AND gb_nik = ?`,
+                        [kop.simpanan, kop.hutang, periode, tahun, nik]
+                    )
+                }
+                await conn.commit()
+            } catch (saldoErr) {
+                try { await conn.rollback() } catch { /* abaikan */ }
+                console.error('❌ Segarkan saldo koperasi gaji N3 gagal:', saldoErr.message)
+            }
+        }
+
         success(res, { periode, tahun, jumlah: isi.length, koperasi },
             `Gaji N3 periode ${periode}/${tahun} berhasil disimpan (${isi.length} karyawan)`
             + (koperasi?.error ? ' — sinkron koperasi gagal, cek log server' : ''))
