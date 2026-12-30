@@ -27,6 +27,8 @@ const initialFilters = reactive({
     :columns="[
       { key: 'nik', label: 'NIK' },
       { key: 'NIK_KTP', label: 'NIK KTP' },
+      { key: 'NoBpjsKesehatan', label: 'No BPJS Kesehatan' },
+      { key: 'NoBpjsNaker', label: 'No BPJS Naker' },
       { key: 'Nama', label: 'Nama' },
       { key: 'StatusPerkawinan', label: 'Status Nikah' },
       { key: 'JumlahAnak', label: 'Jml Anak' },
