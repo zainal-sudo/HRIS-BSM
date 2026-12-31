@@ -57,6 +57,11 @@ const routes = [
     meta: { requiresAuth: true, title: "Proses Gaji Roti" },
   },
   {
+    path: "/transaksi/proses-gaji-resto",
+    component: () => import("@/views/transaksi/GajiRestoView.vue"),
+    meta: { requiresAuth: true, title: "Proses Gaji Resto" },
+  },
+  {
     path: "/transaksi/proses-gaji-bsm",
     component: () => import("@/views/transaksi/GajiBsmView.vue"),
     meta: { requiresAuth: true, title: "Proses Gaji BSM" },
@@ -86,6 +91,11 @@ const routes = [
     path: "/master/setting-gaji-roti",
     component: () => import("@/views/master/SettingGajiRotiView.vue"),
     meta: { requiresAuth: true, title: "Setting Gaji Roti" },
+  },
+  {
+    path: "/master/setting-gaji-resto",
+    component: () => import("@/views/master/SettingGajiRestoView.vue"),
+    meta: { requiresAuth: true, title: "Setting Gaji Resto" },
   },
   // ── LAPORAN ──
   { path: "/laporan/absensi", component: () => import("@/views/laporan/AbsensiView.vue"), meta: { requiresAuth: true } },

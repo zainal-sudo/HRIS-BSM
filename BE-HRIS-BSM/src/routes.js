@@ -76,6 +76,14 @@ import {
     tesSmtp
 } from './controllers/gajiRotiController.js'
 import {
+    getKaryawanResto,
+    getAbsensiResto,
+    getGajiResto,
+    simpanGajiResto,
+    kirimSlipGaji as kirimSlipGajiResto,
+    tesSmtp as tesSmtpResto
+} from './controllers/gajiRestoController.js'
+import {
     getKaryawanBsm,
     getAbsensiBsm,
     getGajiBsm,
@@ -115,6 +123,11 @@ import {
     getSettingGajiRoti,
     saveSettingGajiRoti
 } from './controllers/settingGajiRotiController.js'
+import {
+    getUnitSettingGajiResto,
+    getSettingGajiResto,
+    saveSettingGajiResto
+} from './controllers/settingGajiRestoController.js'
 import {
     getUnitSettingGajiPkrt,
     getSettingGajiPkrt,
@@ -324,6 +337,14 @@ router.post('/gaji-roti/simpan', simpanGajiRoti)
 router.post('/gaji-roti/kirim-slip', express.json({ limit: '8mb' }), kirimSlipGaji)
 router.get('/gaji-roti/smtp-test', tesSmtp)
 
+// Proses Gaji Resto (unit 16 - Wedangan Roso Tresno, dengan potongan kasbon)
+router.get('/gaji-resto/karyawan', getKaryawanResto)
+router.get('/gaji-resto/absensi', getAbsensiResto)
+router.get('/gaji-resto', getGajiResto)
+router.post('/gaji-resto/simpan', simpanGajiResto)
+router.post('/gaji-resto/kirim-slip', express.json({ limit: '8mb' }), kirimSlipGajiResto)
+router.get('/gaji-resto/smtp-test', tesSmtpResto)
+
 // Proses Gaji BSM (duplikasi ufrmProsesGaji Delphi, database server kedua)
 router.get('/gaji-bsm/karyawan', getKaryawanBsm)
 router.get('/gaji-bsm/absensi', getAbsensiBsm)
@@ -355,6 +376,11 @@ router.put('/setting-gaji-n3', saveSettingGajiN3)
 router.get('/setting-gaji-roti/unit', getUnitSettingGajiRoti)
 router.get('/setting-gaji-roti', getSettingGajiRoti)
 router.put('/setting-gaji-roti', saveSettingGajiRoti)
+
+// Setting Gaji Resto (unit 16 - Wedangan Roso Tresno)
+router.get('/setting-gaji-resto/unit', getUnitSettingGajiResto)
+router.get('/setting-gaji-resto', getSettingGajiResto)
+router.put('/setting-gaji-resto', saveSettingGajiResto)
 
 // 🔥 Setting Gaji PKRT (PT Entri Jaya Makmur PKRT - unit 20)
 // Gapok + tunjangan jabatan/kompetensi/makan + seluruh potongan per karyawan
